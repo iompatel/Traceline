@@ -99,3 +99,48 @@ export interface ReportExport {
   report_hash: string | null;
   generated_at: string;
 }
+
+export interface NLPEntity {
+  label: string;
+  text: string;
+  start_offset: number;
+  end_offset: number;
+  confidence: number;
+  source: string;
+}
+
+export interface NLPTemporalExpression {
+  text: string;
+  normalized_start: string | null;
+  normalized_end: string | null;
+  precision: string;
+  status: string;
+}
+
+export interface NLPCandidateEvent {
+  event_type: string;
+  description: string;
+  action_phrase: string;
+  supporting_quote: string;
+  start_offset: number;
+  end_offset: number;
+  precision: string;
+  normalized_start: string | null;
+  confidence: number;
+  entities: string[];
+}
+
+export interface NLPSentence {
+  text: string;
+  start_offset: number;
+  end_offset: number;
+}
+
+export interface NLPAnalysisResult {
+  original_text: string;
+  execution_time_ms: number;
+  sentences: NLPSentence[];
+  entities: NLPEntity[];
+  temporal_expressions: NLPTemporalExpression[];
+  candidate_events: NLPCandidateEvent[];
+}

@@ -11,13 +11,16 @@ import {
   Layers,
   FileCheck2,
   Activity,
+  Sparkles,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import HowItWorksModal from "@/components/HowItWorksModal";
 
 export default function Navbar({ activeCaseTitle }: { activeCaseTitle?: string }) {
   const { user, logout } = useAuth();
   const router = useRouter();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
 
   const handleLogout = async () => {
     await logout();
@@ -70,12 +73,21 @@ export default function Navbar({ activeCaseTitle }: { activeCaseTitle?: string }
         </div>
 
         {/* Right: User Profile & Actions */}
-        {user ? (
-          <div className="relative">
-            <button
-              onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="flex items-center space-x-3 px-3 py-1.5 rounded-full border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-900 transition-colors"
-            >
+        <div className="flex items-center space-x-3">
+          <button
+            onClick={() => setHowItWorksOpen(true)}
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-xs font-semibold transition-all shadow-2xs"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
+            <span>How It Works & Examples</span>
+          </button>
+
+          {user ? (
+            <div className="relative">
+              <button
+                onClick={() => setDropdownOpen(!dropdownOpen)}
+                className="flex items-center space-x-3 px-3 py-1.5 rounded-full border border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-900 transition-colors"
+              >
               <div className="w-7 h-7 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-gray-600 dark:text-gray-300">
                 <UserIcon className="w-4 h-4" />
               </div>
@@ -133,14 +145,20 @@ export default function Navbar({ activeCaseTitle }: { activeCaseTitle?: string }
             )}
           </div>
         ) : (
-          <Link
-            href="/login"
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors shadow-sm"
-          >
-            Sign In
-          </Link>
-        )}
+            <Link
+              href="/login"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors shadow-sm"
+            >
+              Sign In
+            </Link>
+          )}
+        </div>
       </div>
+
+      <HowItWorksModal
+        isOpen={howItWorksOpen}
+        onClose={() => setHowItWorksOpen(false)}
+      />
     </header>
   );
 }

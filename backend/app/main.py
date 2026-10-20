@@ -90,12 +90,15 @@ from app.api.v1.evidence_routes import router as evidence_router
 from app.api.v1.timeline_routes import router as timeline_router
 from app.api.v1.report_routes import router as report_router
 from app.api.v1.search_routes import router as search_router
+from app.api.v1.nlp_routes import router as nlp_router, demo_case_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(user_router, prefix="/api/v1")
 app.include_router(roles_router, prefix="/api/v1")
 app.include_router(case_router, prefix="/api/v1")
+app.include_router(demo_case_router, prefix="/api/v1")
 app.include_router(evidence_router, prefix="/api/v1")
 app.include_router(timeline_router, prefix="/api/v1")
 app.include_router(report_router, prefix="/api/v1")
 app.include_router(search_router, prefix="/api/v1")
+app.include_router(nlp_router, prefix="/api/v1")

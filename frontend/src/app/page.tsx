@@ -16,8 +16,11 @@ import {
   UserCheck,
   UserX,
   FileText,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
+import HowItWorksModal from "@/components/HowItWorksModal";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { Case, User } from "@/types";
@@ -41,6 +44,23 @@ export default function DashboardPage() {
 
   // Tab for Admin
   const [adminTab, setAdminTab] = useState<"cases" | "users">("cases");
+
+  // How It Works / Demo Modal
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
+
+  const handleResetDemo = async () => {
+    setResettingDemo(true);
+    try {
+      await api.seedDemoCase();
+      await loadData();
+      alert("Operation Aegis demo case has been verified / initialized!");
+    } catch (err: any) {
+      alert(err.message || "Failed to initialize demo case.");
+    } finally {
+      setResettingDemo(false);
+    }
+  };
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -166,6 +186,58 @@ export default function DashboardPage() {
                 <span>New Case Dossier</span>
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Viva Presentation & Demonstration Showcase Banner */}
+        <div className="p-6 rounded-3xl bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 text-white shadow-xl relative overflow-hidden">
+          <div className="absolute right-0 top-0 translate-x-12 -translate-y-12 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center space-x-2">
+                <span className="text-[10px] font-mono uppercase px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-bold border border-blue-400/30">
+                  🎓 College Viva & Examiner Demo
+                </span>
+                <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-semibold">
+                  Preloaded Data Ready
+                </span>
+              </div>
+              <h2 className="text-lg font-bold tracking-tight text-white">
+                TraceLine NLP Digital Evidence Timeline Generator
+              </h2>
+              <p className="text-xs text-blue-100/80 leading-relaxed">
+                Demonstrates end-to-end evidence intake (SHA-256), multi-format ingestion (PDF, EML, CSV, TXT), spaCy NER, zero-hallucination UTC temporal normalization, grounded event synthesis with source quotations, and automated conflict detection.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {cases.find((c) => c.case_number === "CASE-2024-AEGIS") ? (
+                <Link
+                  href={`/cases/${cases.find((c) => c.case_number === "CASE-2024-AEGIS")?.id}`}
+                  className="px-4 py-2.5 rounded-full text-xs font-semibold bg-white text-gray-900 hover:bg-gray-100 transition-colors shadow-sm flex items-center space-x-1.5"
+                >
+                  <ArrowRight className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Explore Demo: Operation Aegis</span>
+                </Link>
+              ) : (
+                <button
+                  onClick={handleResetDemo}
+                  disabled={resettingDemo}
+                  className="px-4 py-2.5 rounded-full text-xs font-semibold bg-blue-600 text-white hover:bg-blue-500 transition-colors shadow-sm flex items-center space-x-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${resettingDemo ? "animate-spin" : ""}`} />
+                  <span>Load Preloaded Demo Case</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => setHowItWorksOpen(true)}
+                className="px-4 py-2.5 rounded-full text-xs font-semibold bg-blue-800/60 hover:bg-blue-800 border border-blue-700/60 text-white transition-colors flex items-center space-x-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>How It Works & Live Tester</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -396,6 +468,11 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      {/* How It Works & Demo Modal */}
+      <HowItWorksModal
+        isOpen={howItWorksOpen}
+        onClose={() => setHowItWorksOpen(false)}
+      />
     </div>
   );
 }

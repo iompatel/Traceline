@@ -191,4 +191,16 @@ export const api = {
 
   getCorrelations: (caseId: string) =>
     request<{ correlations: any[]; total: number }>(`/cases/${caseId}/correlations`),
+
+  // Live Interactive NLP Pipeline & Demo
+  analyzeNLPText: (text: string) =>
+    request<import("@/types").NLPAnalysisResult>("/nlp/analyze", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  seedDemoCase: () =>
+    request<{ status: string; message: string }>("/cases/seed-demo", {
+      method: "POST",
+    }),
 };
