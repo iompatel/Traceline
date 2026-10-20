@@ -1,0 +1,17 @@
+WITNESS DEPOSITION SUMMARY
+Witness: Dr. Robert Vance
+Investigator: Det. Sarah Connor
+Location: Geneva Field Office
+Date of Interview: 2024-10-19T14:00:00Z
+
+Q: Dr. Vance, where were you on the morning of October 15, 2024?
+A: I was attending a medical symposium in Zurich until 11:30 AM. I did not access the Apex Financial network.
+
+Q: Did you authorize any wire transfers to Initech Holdings?
+A: Absolutely not. I only learned about the $350,000 transaction when Agent John Miller phoned me around 3:00 PM.
+
+Q: Have you ever used the email address marcus.vance@apexfinancial.demo?
+A: No, that belongs to my brother Marcus. We have not spoken since August 2023.
+
+Q: Did Marcus mention any travel to London or New York?
+A: He mentioned he had scheduled meetings in London between November 2 and November 6, 2024.

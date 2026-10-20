@@ -1,0 +1,64 @@
+[project]
+name = "traceline-backend"
+version = "0.1.0"
+description = "TraceLine — NLP-Powered Digital Evidence Timeline Generator (Backend)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # Web framework
+    "fastapi>=0.115.0,<0.116",
+    "uvicorn[standard]>=0.32.0,<0.33",
+    # Database
+    "sqlalchemy>=2.0.36,<2.1",
+    "psycopg[binary]>=3.2.0,<3.3",
+    "alembic>=1.14.0,<1.15",
+    # Validation & settings
+    "pydantic>=2.10.0,<2.11",
+    "pydantic-settings>=2.6.0,<2.7",
+    # Security
+    "argon2-cffi>=23.1.0",
+    "python-multipart>=0.0.18",
+    # NLP
+    "spacy>=3.8.0,<3.9",
+    # Document processing
+    "pymupdf>=1.25.0",
+    "python-docx>=1.1.0",
+    # PDF report generation
+    "reportlab>=4.2.0",
+    # Utilities
+    "python-dateutil>=2.9.0",
+    "email-validator>=2.2.0",
+]
+
+[project.optional-dependencies]
+ocr = ["pytesseract>=0.3.13", "Pillow>=11.0.0"]
+transformers = ["transformers>=4.46.0", "torch>=2.5.0", "sentence-transformers>=3.3.0"]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.28.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true

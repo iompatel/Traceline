@@ -1,0 +1,57 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: traceline-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: traceline
+      POSTGRES_PASSWORD: traceline_password
+      POSTGRES_DB: traceline
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traceline -d traceline"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: traceline-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://traceline:traceline_password@db:5432/traceline
+      SECRET_KEY: docker-compose-production-secret-key-change-in-prod
+      ENVIRONMENT: development
+      DEBUG: "true"
+      ALLOW_REGISTRATION: "true"
+      STORAGE_PATH: /app/storage
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./storage:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: traceline-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

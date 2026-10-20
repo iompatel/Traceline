@@ -1,0 +1,48 @@
+[
+  {
+    "id": "eval-doc-1",
+    "text": "On 2024-10-15T08:30:00Z, Officer James Gordon arrived at the scene. At 09:15 AM EST, suspect John Doe accessed the internal server from IP 192.168.1.50. Around 10:00 AM, the suspect transferred $250,000 from Acme Bank to an offshore account. Later in October 2024, Det. Sarah Connor interviewed the financial manager.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "James Gordon"},
+      {"label": "PERSON", "text": "John Doe"},
+      {"label": "PERSON", "text": "Sarah Connor"},
+      {"label": "IDENTIFIER", "text": "192.168.1.50"},
+      {"label": "ORGANIZATION", "text": "Acme Bank"}
+    ],
+    "ground_truth_times": [
+      {"raw": "2024-10-15T08:30:00Z", "precision": "exact"},
+      {"raw": "09:15 AM EST", "precision": "exact"},
+      {"raw": "around 10:00 AM", "precision": "approximate"},
+      {"raw": "October 2024", "precision": "partial"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "incident", "trigger": "arrived at"},
+      {"event_type": "cyber_access", "trigger": "accessed"},
+      {"event_type": "financial", "trigger": "transferred"},
+      {"event_type": "communication", "trigger": "interviewed"}
+    ]
+  },
+  {
+    "id": "eval-doc-2",
+    "text": "Special Agent John Miller met with Director Alice Smith on October 15, 2024 at 08:30 AM EST in Geneva. Suspect Marcus Vance wired $350,000 to Zurich Capital Bank under reference TX_99214A. David Chen noted unusual scripts executed between 09:00 AM and 09:30 AM from 198.51.100.42.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "John Miller"},
+      {"label": "PERSON", "text": "Alice Smith"},
+      {"label": "PERSON", "text": "Marcus Vance"},
+      {"label": "PERSON", "text": "David Chen"},
+      {"label": "ORGANIZATION", "text": "Zurich Capital Bank"},
+      {"label": "LOCATION", "text": "Geneva"},
+      {"label": "IDENTIFIER", "text": "TX_99214A"},
+      {"label": "IDENTIFIER", "text": "198.51.100.42"}
+    ],
+    "ground_truth_times": [
+      {"raw": "October 15, 2024 at 08:30 AM EST", "precision": "exact"},
+      {"raw": "between 09:00 AM and 09:30 AM", "precision": "range"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "meeting", "trigger": "met with"},
+      {"event_type": "financial", "trigger": "wired"},
+      {"event_type": "cyber_access", "trigger": "executed"}
+    ]
+  }
+]

@@ -1,0 +1,19 @@
+CONFIDENTIAL INVESTIGATION DOSSIER — OPERATION AEGIS
+Document Reference: DOC-AEGIS-2024-001
+Classification: Restricted / Authorized Case Personnel Only
+
+1. INCIDENT TIMELINE & FACTUAL FINDINGS
+
+On 2024-10-14T23:45:00Z, the intrusion detection sensor at Apex Financial Corp flagged unauthorized remote login attempts originating from IP address 198.51.100.42.
+
+Special Agent John Miller arrived at the corporate datacenter on October 15, 2024 at 08:30 AM EST. He reviewed the network access logs alongside Director Alice Smith.
+
+At 09:15 AM EST, suspect Marcus Vance downloaded 45 confidential client dossiers from the internal repository. The exfiltrated data was routed through proxy IP 203.0.113.19.
+
+Around 10:30 AM, Marcus Vance transferred $350,000 to an offshore account associated with Initech Holdings at Zurich Capital Bank.
+
+Later that afternoon at 2:45 PM EST, Det. Sarah Connor interviewed system administrator David Chen regarding altered database logs. David Chen stated that he observed unusual privilege escalation scripts executed between 09:00 AM and 09:30 AM.
+
+During November 2024, forensic auditors from CyberSec Solutions identified secondary transactions totaling $120,000 wired to account ACC_8849201.
+
+Special Agent John Miller issued a formal freeze notice on 2024-11-20T16:00:00Z.
