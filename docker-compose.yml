@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   db:
     image: postgres:16-alpine
@@ -10,7 +8,7 @@ services:
       POSTGRES_PASSWORD: traceline_password
       POSTGRES_DB: traceline
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -27,31 +25,47 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://traceline:traceline_password@db:5432/traceline
-      SECRET_KEY: docker-compose-production-secret-key-change-in-prod
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the root .env before starting Compose}
       ENVIRONMENT: development
       DEBUG: "true"
       ALLOW_REGISTRATION: "true"
+      SEED_DEMO_ACCOUNTS: "true"
       STORAGE_PATH: /app/storage
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./storage:/app/storage
     depends_on:
       db:
         condition: service_healthy
+    # Apply the schema and seed roles/demo accounts before serving traffic.
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.db.seed &&
+             exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-server-header"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000
     container_name: traceline-frontend
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
+      BACKEND_INTERNAL_URL: http://backend:8000
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

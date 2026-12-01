@@ -13,31 +13,33 @@ Design Guarantees:
 - Initial review_status is always 'pending'.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
-import re
 from typing import Any
 
+from app.core.config import settings
 from app.modules.nlp.entities import ExtractedEntity, NamedEntityRecognizer
-from app.modules.nlp.preprocessing import SentenceSpan, TextPreprocessor
+from app.modules.nlp.preprocessing import TextPreprocessor
 from app.modules.nlp.temporal import ExtractedTime, TemporalExtractor
 
 
 @dataclass
 class CandidateEvent:
     """A proposed event grounded in evidence text ready for timeline insertion and human review."""
-    event_type: str                  # e.g., communication, financial, cyber_access, meeting, incident, observation
-    description: str                 # Brief, concise description of the event
-    action_phrase: str               # The detected verb or action trigger
-    supporting_quote: str            # Exact text snippet from document
-    start_offset: int                # Start char offset in document
-    end_offset: int                  # End char offset in document
-    page_number: int | None          # Document page number
-    message_identifier: str | None   # Document message identifier
-    temporal_info: ExtractedTime     # Extracted time entity (contains precision and normalized UTC)
+
+    event_type: str  # e.g., communication, financial, cyber_access, meeting, incident, observation
+    description: str  # Brief, concise description of the event
+    action_phrase: str  # The detected verb or action trigger
+    supporting_quote: str  # Exact text snippet from document
+    start_offset: int  # Start char offset in document
+    end_offset: int  # End char offset in document
+    page_number: int | None  # Document page number
+    message_identifier: str | None  # Document message identifier
+    temporal_info: ExtractedTime  # Extracted time entity (contains precision and normalized UTC)
     entities: list[ExtractedEntity]  # Associated participants or identifiers
-    extraction_method: str           # e.g., 'linguistic_rule_v1'
-    extraction_version: str          # e.g., '1.0'
+    extraction_method: str  # e.g., 'linguistic_rule_v1'
+    extraction_version: str  # e.g., '1.0'
     confidence: float
     is_inferred: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -49,34 +51,34 @@ class EventExtractor:
     # Event category trigger verbs & phrases
     ACTION_PATTERNS = {
         "communication": re.compile(
-            r'\b(?:emailed|sent an? email|called|telephoned|phoned|contacted|texted|messaged|spoke with|discussed with|conversed with|notified|warned|forwarded)\b',
+            r"\b(?:emailed|sent an? email|called|telephoned|phoned|contacted|texted|messaged|spoke with|discussed with|conversed with|interviewed|notified|warned|forwarded|ईमेल|फोन|कॉल|संदेश|बताया|सूचित|ઇમેઇલ|ફોન|કૉલ|સંદેશ|જણાવ્યું|સૂચિત)\b",
             re.IGNORECASE,
         ),
         "financial": re.compile(
-            r'\b(?:transferred|wired|paid|deposited|withdrew|received funds|invoiced|charged|laundered|bribed|remitted|purchased|bought|sold)\b',
+            r"\b(?:transferred|wired|paid|deposited|withdrew|received funds|invoiced|charged|laundered|bribed|remitted|purchased|bought|sold|ट्रांसफर|भुगतान|जमा|निकाला|खरीदा|बेचा|ટ્રાન્સફર|ચુકવણી|જમા|ઉપાડ|ખરીદ્યું|વેચ્યું)\b",
             re.IGNORECASE,
         ),
         "cyber_access": re.compile(
-            r'\b(?:logged in|accessed|downloaded|uploaded|deleted|wiped|modified|exfiltrated|cloned|breached|hacked|executed script|installed|connected to|pinged)\b',
+            r"\b(?:logged in|accessed|downloaded|uploaded|deleted|wiped|modified|exfiltrated|cloned|breached|hacked|executed(?:\s+scripts?)?|installed|connected to|pinged|लॉग इन|एक्सेस|डाउनलोड|अपलोड|डिलीट|हैक|लॉग मिटाया|લૉગ ઇન|એક્સેસ|ડાઉનલોડ|અપલોડ|ડિલીટ|હેક)\b",
             re.IGNORECASE,
         ),
         "meeting": re.compile(
-            r'\b(?:met with|gathered at|conferenced with|attended|convened with|rendezvoused|visited|arrived at|departed from)\b',
+            r"\b(?:met with|gathered at|conferenced with|attended|convened with|rendezvoused|visited|arrived at|departed from|मिला|मिली|बैठक|पहुंचा|गया|મળ્યા|મળી|બેઠક|પહોંચ્યા|ગયા)\b",
             re.IGNORECASE,
         ),
         "incident": re.compile(
-            r'\b(?:threatened|demanded|assaulted|stole|intercepted|falsified|altered document|destroyed evidence|arrested|detained|interrogated)\b',
+            r"\b(?:threatened|demanded|assaulted|stole|intercepted|falsified|altered document|destroyed evidence|arrested|detained|interrogated|धमकी|हमला|चोरी|गिरफ्तार|हिरासत|पूछताछ|ધમકી|હુમલો|ચોરી|ધરપકડ|પૂછપરછ)\b",
             re.IGNORECASE,
         ),
         "general": re.compile(
-            r'\b(?:occurred|happened|discovered|observed|witnessed|reported|stated|confirmed|signed|delivered)\b',
+            r"\b(?:occurred|happened|discovered|observed|witnessed|reported|stated|confirmed|signed|delivered|हुआ|देखा|रिपोर्ट|कहा|पुष्टि|हस्ताक्षर|दिया|થયું|જોયું|અહેવાલ|કહ્યું|પુષ્ટિ|સહી|આપ્યું)\b",
             re.IGNORECASE,
         ),
     }
 
     def __init__(self):
         self.preprocessor = TextPreprocessor()
-        self.ner = NamedEntityRecognizer()
+        self.ner = NamedEntityRecognizer(settings.SPACY_MODEL)
         self.temporal_extractor = TemporalExtractor()
 
     def extract_events(
@@ -113,14 +115,12 @@ class EventExtractor:
 
             # Find matching entities inside or immediately preceding this sentence
             sentence_entities = [
-                e for e in doc_entities
-                if e.start_offset >= s_start and e.end_offset <= s_end
+                e for e in doc_entities if e.start_offset >= s_start and e.end_offset <= s_end
             ]
 
             # Find temporal expressions in this sentence
             sentence_times = [
-                t for t in doc_times
-                if t.start_offset >= s_start and t.end_offset <= s_end
+                t for t in doc_times if t.start_offset >= s_start and t.end_offset <= s_end
             ]
 
             # If no time in this sentence, check if immediately prior sentence has a time anchor
@@ -130,8 +130,10 @@ class EventExtractor:
             elif s_idx > 0:
                 prior_sentence = sentences[s_idx - 1]
                 prior_times = [
-                    t for t in doc_times
-                    if t.start_offset >= prior_sentence.start_offset and t.end_offset <= prior_sentence.end_offset
+                    t
+                    for t in doc_times
+                    if t.start_offset >= prior_sentence.start_offset
+                    and t.end_offset <= prior_sentence.end_offset
                 ]
                 if prior_times:
                     # Inherit as contextual anchor
@@ -165,8 +167,10 @@ class EventExtractor:
                 m = pattern.search(s_text)
                 if m:
                     action_word = m.group(0)
-                    desc = self._synthesize_description(s_text, action_word, sentence_entities, temporal_anchor)
-                    
+                    desc = self._synthesize_description(
+                        s_text, action_word, sentence_entities, temporal_anchor
+                    )
+
                     candidate_events.append(
                         CandidateEvent(
                             event_type=cat_name,
@@ -182,7 +186,9 @@ class EventExtractor:
                             extraction_method="linguistic_action_rule_v1",
                             extraction_version="1.0",
                             confidence=0.85 if sentence_entities else 0.70,
-                            is_inferred=(temporal_anchor.normalization_status == "contextual_inheritance"),
+                            is_inferred=(
+                                temporal_anchor.normalization_status == "contextual_inheritance"
+                            ),
                         )
                     )
                     detected_action = True

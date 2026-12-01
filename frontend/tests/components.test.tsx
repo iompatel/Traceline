@@ -1,22 +1,27 @@
 import React from "react";
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import Navbar from "@/components/Navbar";
 import SourceInspectorModal from "@/components/SourceInspectorModal";
 import Timeline from "@/components/Timeline";
 import { AuthProvider } from "@/context/AuthContext";
+import { LanguageProvider } from "@/lib/i18n";
 import { TimelineEvent } from "@/types";
+import PasswordInput from "@/components/PasswordInput";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 describe("Frontend Component Tests", () => {
-  it("renders Navbar with brand title and MVP badge", () => {
+  it("renders Navbar with brand title and version badge", () => {
     render(
-      <AuthProvider>
-        <Navbar activeCaseTitle="Operation Aegis" />
-      </AuthProvider>
+      <LanguageProvider>
+        <AuthProvider>
+          <Navbar activeCaseTitle="Operation Aegis" />
+        </AuthProvider>
+      </LanguageProvider>
     );
 
     expect(screen.getByText("TraceLine")).toBeInTheDocument();
-    expect(screen.getByText("MVP")).toBeInTheDocument();
+    expect(screen.getByText("v1.0")).toBeInTheDocument();
   });
 
   it("renders SourceInspectorModal with grounded quotation and offsets", () => {
@@ -26,6 +31,9 @@ describe("Frontend Component Tests", () => {
       event_type: "financial",
       description: "Marcus Vance transferred $350,000 to Zurich Capital Bank",
       review_status: "pending",
+      approval_status: "not_ready",
+      confidence: 0.85,
+      is_inferred: false,
       extraction_method: "linguistic_action_rule_v1",
       extraction_version: "1.0",
       created_at: new Date().toISOString(),
@@ -64,6 +72,7 @@ describe("Frontend Component Tests", () => {
 
     render(<SourceInspectorModal event={mockEvent} onClose={() => {}} />);
 
+    expect(screen.getByRole("dialog", { name: "Evidence Source Inspector" })).toBeInTheDocument();
     expect(screen.getByText("Evidence Source Inspector")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -82,6 +91,9 @@ describe("Frontend Component Tests", () => {
         event_type: "cyber_access",
         description: "Suspect accessed server from IP 192.168.1.50",
         review_status: "accepted",
+        approval_status: "approved",
+        confidence: 0.91,
+        is_inferred: false,
         extraction_method: "rule_v1",
         extraction_version: "1.0",
         created_at: new Date().toISOString(),
@@ -113,20 +125,52 @@ describe("Frontend Component Tests", () => {
     ];
 
     render(
-      <AuthProvider>
-        <Timeline
-          events={mockEvents}
-          totalDated={1}
-          totalUndated={0}
-          onReview={async () => {}}
-          onFilterChange={() => {}}
-        />
-      </AuthProvider>
+      <LanguageProvider>
+        <AuthProvider>
+          <Timeline
+            caseId="case-1"
+            events={mockEvents}
+            totalDated={1}
+            totalUndated={0}
+            onReview={async () => {}}
+            onFilterChange={() => {}}
+            canReview={false}
+            canCollaborate={false}
+          />
+        </AuthProvider>
+      </LanguageProvider>
     );
 
     expect(screen.getByText("Suspect accessed server from IP 192.168.1.50")).toBeInTheDocument();
     expect(screen.getByText("Approximate")).toBeInTheDocument();
     expect(screen.getByText("ACCEPTED")).toBeInTheDocument();
     expect(screen.getByText("Inspect")).toBeInTheDocument();
+  });
+
+  it("exposes password visibility state accessibly", () => {
+    render(<PasswordInput aria-label="Password" />);
+    const input = screen.getByLabelText("Password");
+    const toggle = screen.getByRole("button", { name: "Show password" });
+    expect(input).toHaveAttribute("type", "password");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(input).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "Hide password" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+  });
+
+  it("renders destructive confirmation as an alert dialog", () => {
+    render(
+      <ConfirmDialog
+        title="Delete evidence?"
+        description="This cannot be undone."
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    expect(screen.getByRole("alertdialog", { name: "Delete evidence?" })).toBeInTheDocument();
+    expect(screen.getByText("This cannot be undone.")).toBeInTheDocument();
   });
 });

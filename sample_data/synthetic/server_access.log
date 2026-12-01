@@ -1,0 +1,13 @@
+=== APEX FINANCIAL CORP — SECURE GATEWAY ACCESS LOG (EXTRACT) ===
+Incident Reference: INC-2024-0771
+
+2024-11-02T22:14:09Z AUTH-SUCCESS user=mchen admin portal login from 10.0.1.34
+2024-11-02T22:47:51Z AUTH-FAILED user=svc_backup 3 attempts from 203.0.113.77
+2024-11-02T23:02:33Z AUTH-SUCCESS user=mchen portal login from 203.0.113.77 [ANOMALOUS GEO: Bucharest, Romania]
+2024-11-02T23:05:18Z ACCESS client-dossier.db downloaded 447MB by mchen from 203.0.113.77
+2024-11-02T23:41:26Z ACCESS export_queue.tar downloaded 82MB by mchen from 203.0.113.77
+2024-11-03T01:15:44Z CONFIG firewall rule modified by mchen (rule 47 disabled)
+2024-11-03T02:30:00Z AUTH-SUCCESS user=mchen vpn session established from 45.62.19.201
+Around 03:00 AM, the audit daemon logs were wiped by an automated script executed by mchen.
+2024-11-03T06:58:12Z ALERT anomalous data egress flagged by DLP sensor — ticket SOC-88410
+Later that morning, the database replica failed over and the backup scheduler was disabled.

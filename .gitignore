@@ -12,6 +12,7 @@ venv/
 node_modules/
 .next/
 out/
+*.tsbuildinfo
 
 # Environment
 .env
@@ -26,6 +27,7 @@ storage/
 .idea/
 *.swp
 *.swo
+.zcode/
 
 # OS
 .DS_Store
@@ -35,6 +37,8 @@ Thumbs.db
 .coverage
 htmlcov/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Build
 *.egg

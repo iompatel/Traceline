@@ -2,10 +2,9 @@
 Unit tests for NLP preprocessing, Entity Recognition, Temporal Parsing, and Event Extraction.
 """
 
-from datetime import datetime, timezone
-import pytest
+from datetime import UTC, datetime
 
-from app.modules.nlp.entities import NamedEntityRecognizer
+from app.modules.nlp.entities import ExtractedEntity, NamedEntityRecognizer
 from app.modules.nlp.events import EventExtractor
 from app.modules.nlp.preprocessing import TextPreprocessor
 from app.modules.nlp.temporal import TemporalExtractor
@@ -21,11 +20,11 @@ class TestNLPPreprocessing:
 
         assert len(sentences) == 3
         assert sentences[0].text == "Agent Smith arrived at 09:00."
-        assert text[sentences[0].start_offset:sentences[0].end_offset] == sentences[0].text
+        assert text[sentences[0].start_offset : sentences[0].end_offset] == sentences[0].text
 
         # Verify Dr. abbreviation did not prematurely break the sentence
         assert "Dr. Robert Vance" in sentences[1].text
-        assert text[sentences[1].start_offset:sentences[1].end_offset] == sentences[1].text
+        assert text[sentences[1].start_offset : sentences[1].end_offset] == sentences[1].text
 
     def test_clean_whitespace(self):
         preprocessor = TextPreprocessor()
@@ -52,7 +51,7 @@ class TestNamedEntityRecognizer:
 
         # Verify exact offsets
         for ent in entities:
-            assert text[ent.start_offset:ent.end_offset] == ent.text
+            assert text[ent.start_offset : ent.end_offset] == ent.text
 
     def test_extract_person_honorifics(self):
         ner = NamedEntityRecognizer()
@@ -62,6 +61,27 @@ class TestNamedEntityRecognizer:
         person_texts = [e.text for e in entities if e.label == "PERSON"]
         assert any("John Miller" in p for p in person_texts)
         assert any("Sarah Connor" in p for p in person_texts)
+
+    def test_rejects_csv_headers_and_workflow_tokens(self):
+        ner = NamedEntityRecognizer()
+        assert ner._is_structural_noise("transaction_id", "PERSON")
+        assert ner._is_structural_noise("timestamp_utc", "PERSON")
+        assert ner._is_structural_noise("COMPLETED", "ORGANIZATION")
+        assert not ner._is_structural_noise("Apex Financial Corp", "ORGANIZATION")
+
+    def test_reconciles_cross_type_duplicate(self):
+        ner = NamedEntityRecognizer()
+        person = ExtractedEntity("PERSON", "Marcus Vance", 0, 12, 0.9, "spacy")
+        org = ExtractedEntity("ORGANIZATION", "Marcus Vance", 30, 42, 0.85, "spacy")
+        org_with_suffix = ExtractedEntity(
+            "ORGANIZATION", "Apex Financial Corp", 60, 79, 0.92, "rule_org"
+        )
+
+        result = ner._reconcile_types([person, org, org_with_suffix])
+        labels = {(e.label, e.text) for e in result}
+        assert ("PERSON", "Marcus Vance") in labels
+        assert ("ORGANIZATION", "Marcus Vance") not in labels
+        assert ("ORGANIZATION", "Apex Financial Corp") in labels
 
 
 class TestTemporalExtractor:
@@ -75,8 +95,21 @@ class TestTemporalExtractor:
         assert len(times) >= 1
         t = times[0]
         assert t.precision == "exact"
-        assert t.normalized_start == datetime(2024, 11, 4, 14, 32, 0, tzinfo=timezone.utc)
+        assert t.normalized_start == datetime(2024, 11, 4, 14, 32, 0, tzinfo=UTC)
         assert t.normalization_status == "resolved"
+
+    def test_naive_iso_datetime_does_not_invent_utc(self):
+        te = TemporalExtractor()
+        times = te.extract_temporal_expressions("Observed at 2024-11-04T14:32:00.")
+        value = times[0]
+        assert value.normalized_start is None
+        assert value.timezone_str is None
+        assert value.normalization_status == "unresolved_timezone"
+
+    def test_explicit_est_uses_fixed_standard_offset(self):
+        te = TemporalExtractor()
+        times = te.extract_temporal_expressions("October 15, 2024 at 09:15 EST")
+        assert times[0].normalized_start == datetime(2024, 10, 15, 14, 15, tzinfo=UTC)
 
     def test_extract_approximate_time(self):
         te = TemporalExtractor()
@@ -86,6 +119,23 @@ class TestTemporalExtractor:
         assert len(times) >= 1
         t = [item for item in times if "around" in item.raw_expression.lower()][0]
         assert t.precision == "approximate"
+        # No reference date is available, so no timestamp may be fabricated
+        # (previously this silently anchored the time to the year 1900).
+        assert t.normalized_start is None
+        assert t.normalization_status == "unresolved"
+
+    def test_extract_approximate_time_with_reference_date(self):
+        from datetime import datetime
+
+        te = TemporalExtractor()
+        ref = datetime(2024, 10, 15, tzinfo=UTC)
+        times = te.extract_temporal_expressions(
+            "The witness heard a loud noise around 9:00 PM.", reference_date=ref
+        )
+        t = [item for item in times if "around" in item.raw_expression.lower()][0]
+        assert t.precision == "approximate"
+        assert t.normalized_start is not None
+        assert t.normalized_start.year == 2024
         assert t.normalization_status == "approximate_estimate"
 
     def test_extract_partial_date(self):
@@ -110,6 +160,53 @@ class TestTemporalExtractor:
         assert times[0].normalized_start is None
         assert times[0].precision == "partial"
 
+    def test_extract_year_only_partial(self):
+        te = TemporalExtractor()
+        times = te.extract_temporal_expressions("The shell company was registered in 2023.")
+
+        year_entries = [t for t in times if t.raw_expression == "2023"]
+        assert len(year_entries) == 1
+        t = year_entries[0]
+        assert t.precision == "partial"
+        assert t.normalized_start.year == 2023
+        assert t.normalized_start.month == 1
+        assert t.normalized_end.month == 12
+
+    def test_year_inside_identifier_not_extracted(self):
+        te = TemporalExtractor()
+        # "CASE-2024" is an identifier, not a temporal statement
+        times = te.extract_temporal_expressions("The dossier CASE-2024 was sealed.")
+        assert all(t.raw_expression != "2024" for t in times)
+
+    def test_extract_time_range_with_reference_date(self):
+        te = TemporalExtractor()
+        ref = datetime(2024, 10, 15, tzinfo=UTC)
+        times = te.extract_temporal_expressions(
+            "The attacker was on the server from 2:00 PM to 4:00 PM.", reference_date=ref
+        )
+
+        ranges = [t for t in times if t.precision == "range"]
+        assert len(ranges) == 1
+        r = ranges[0]
+        assert r.normalized_start.hour == 14
+        assert r.normalized_end.hour == 16
+
+    def test_time_range_without_reference_does_not_resolve(self):
+        te = TemporalExtractor()
+        times = te.extract_temporal_expressions(
+            "The attacker was on the server from 2:00 PM to 4:00 PM.", reference_date=None
+        )
+        # No day anchor → no fabricated range; bare times stay unresolved
+        assert all(t.precision != "range" for t in times)
+        assert all(t.normalized_start is None for t in times)
+
+    def test_no_junk_range_from_prose(self):
+        te = TemporalExtractor()
+        times = te.extract_temporal_expressions(
+            "He transferred the funds from Acme Bank to an offshore account."
+        )
+        assert all(t.precision != "range" for t in times)
+
 
 class TestEventExtractor:
     """Tests for candidate event extraction and source traceability."""
@@ -124,10 +221,12 @@ class TestEventExtractor:
 
         assert len(events) >= 1
         event_types = [e.event_type for e in events]
-        assert "financial" in event_types or "meeting" in event_types or "communication" in event_types
+        assert (
+            "financial" in event_types or "meeting" in event_types or "communication" in event_types
+        )
 
         for ev in events:
             # Check source quote grounding
             assert ev.supporting_quote in text
-            assert text[ev.start_offset:ev.end_offset] == ev.supporting_quote
+            assert text[ev.start_offset : ev.end_offset] == ev.supporting_quote
             assert ev.temporal_info is not None

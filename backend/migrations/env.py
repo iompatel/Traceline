@@ -15,9 +15,9 @@ from app.core.database import Base
 
 # Import all models so metadata is populated
 from app.db.models import (  # noqa: F401
-    AuditLog, Case, CaseMembership, Entity, Event, EventEntity,
-    EventSource, EventTime, EvidenceExtraction, EvidenceFile,
-    ProcessingJob, ReportExport, Role, Session, User, UserRole,
+    AuditLog, Case, CaseMembership, Entity, Event, EventComment, EventEntity,
+    EventSource, EventStar, EventTime, EvidenceExtraction, EvidenceFile,
+    Notification, ProcessingJob, ReportExport, Role, Session, User, UserRole,
 )
 
 # Alembic Config object

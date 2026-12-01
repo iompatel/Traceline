@@ -10,13 +10,14 @@ from pydantic import BaseModel, Field
 
 class CaseCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=300)
-    case_number: str = Field(min_length=1, max_length=50)
-    description: str | None = None
+    # Letters, digits, dash, underscore only — no path tricks or whitespace
+    case_number: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9\-_]*$")
+    description: str | None = Field(None, max_length=5000)
 
 
 class CaseUpdateRequest(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=300)
-    description: str | None = None
+    description: str | None = Field(None, max_length=5000)
     status: str | None = Field(None, pattern="^(open|closed|archived)$")
 
 
@@ -24,7 +25,13 @@ class CaseMemberAddRequest(BaseModel):
     user_id: uuid.UUID
     membership_role: str = Field(
         default="viewer",
-        pattern="^(investigator|reviewer|viewer)$",
+        pattern="^(lead_investigator|investigator|reviewer|approver|viewer)$",
+    )
+
+
+class CaseMemberUpdateRequest(BaseModel):
+    membership_role: str = Field(
+        pattern="^(lead_investigator|investigator|reviewer|approver|viewer)$",
     )
 
 
@@ -49,6 +56,7 @@ class CaseResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     member_count: int | None = None
+    current_membership_role: str | None = None
 
     model_config = {"from_attributes": True}
 

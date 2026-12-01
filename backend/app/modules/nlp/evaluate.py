@@ -11,8 +11,8 @@ Outputs results into docs/evaluation.md.
 """
 
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 from app.modules.nlp.entities import NamedEntityRecognizer
 from app.modules.nlp.events import EventExtractor
@@ -20,12 +20,17 @@ from app.modules.nlp.temporal import TemporalExtractor
 
 
 def evaluate():
-    dataset_path = Path(__file__).resolve().parents[4] / "sample_data" / "synthetic" / "evaluation_dataset.json"
+    dataset_path = (
+        Path(__file__).resolve().parents[4]
+        / "sample_data"
+        / "synthetic"
+        / "evaluation_dataset.json"
+    )
     if not dataset_path.exists():
         print(f"Dataset not found at {dataset_path}")
         return
 
-    with open(dataset_path, "r") as f:
+    with open(dataset_path) as f:
         dataset = json.load(f)
 
     ner = NamedEntityRecognizer()
@@ -58,14 +63,17 @@ def evaluate():
         pred_times = temporal_extractor.extract_temporal_expressions(text)
         pred_events = event_extractor.extract_events(text)
         t1 = time.perf_counter()
-        total_time += (t1 - t0)
+        total_time += t1 - t0
 
-        # Evaluate Entities (fuzzy match text & label)
+        # Evaluate Entities (fuzzy match text & label, one-to-one:
+        # each ground-truth annotation can be claimed by at most one prediction)
         gt_ents = doc["ground_truth_entities"]
         matched_gt_ents = set()
         for pe in pred_entities:
             matched = False
             for idx, ge in enumerate(gt_ents):
+                if idx in matched_gt_ents:
+                    continue
                 if ge["text"].lower() in pe.text.lower() or pe.text.lower() in ge["text"].lower():
                     if ge["label"] == pe.label:
                         ent_tp += 1
@@ -74,37 +82,46 @@ def evaluate():
                         break
             if not matched:
                 ent_fp += 1
-        ent_fn += (len(gt_ents) - len(matched_gt_ents))
+        ent_fn += len(gt_ents) - len(matched_gt_ents)
 
-        # Evaluate Temporal (fuzzy match raw text)
+        # Evaluate Temporal (fuzzy match raw text, one-to-one)
         gt_times = doc["ground_truth_times"]
         matched_gt_times = set()
         for pt in pred_times:
             matched = False
             for idx, gt in enumerate(gt_times):
-                if gt["raw"].lower() in pt.raw_expression.lower() or pt.raw_expression.lower() in gt["raw"].lower():
+                if idx in matched_gt_times:
+                    continue
+                surface_matches = (
+                    gt["raw"].lower() in pt.raw_expression.lower()
+                    or pt.raw_expression.lower() in gt["raw"].lower()
+                )
+                if surface_matches and gt["precision"] == pt.precision:
                     time_tp += 1
                     matched_gt_times.add(idx)
                     matched = True
                     break
             if not matched:
                 time_fp += 1
-        time_fn += (len(gt_times) - len(matched_gt_times))
+        time_fn += len(gt_times) - len(matched_gt_times)
 
-        # Evaluate Events (match event_type)
+        # Evaluate Events (match event_type, one-to-one)
         gt_events = doc["ground_truth_events"]
         matched_gt_events = set()
-        for pe in pred_events:
+        for predicted_event in pred_events:
             matched = False
             for idx, ge in enumerate(gt_events):
-                if ge["event_type"] == pe.event_type:
+                if idx in matched_gt_events:
+                    continue
+                trigger_matches = ge["trigger"].lower() in predicted_event.action_phrase.lower()
+                if ge["event_type"] == predicted_event.event_type and trigger_matches:
                     event_tp += 1
                     matched_gt_events.add(idx)
                     matched = True
                     break
             if not matched:
                 event_fp += 1
-        event_fn += (len(gt_events) - len(matched_gt_events))
+        event_fn += len(gt_events) - len(matched_gt_events)
 
     def calc_metrics(tp, fp, fn):
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
@@ -123,7 +140,9 @@ def evaluate():
 
 The TraceLine natural language processing pipeline was evaluated against a manually annotated benchmark dataset (`sample_data/synthetic/evaluation_dataset.json`) containing synthetic digital forensic case narratives with grounded entities, temporal statements, and action events.
 
-- **Benchmark Size:** {len(dataset)} multi-paragraph case documents
+Matching is one-to-one: entity predictions must match both label and source surface form, temporal predictions must match source expression and precision class, and event predictions must match both event type and trigger phrase. Model startup time is excluded from per-document latency.
+
+- **Benchmark Size:** {len(dataset)} synthetic case narratives
 - **Entity Classes:** PERSON, ORGANIZATION, LOCATION, IDENTIFIER (IP addresses, transaction IDs)
 - **Temporal Classes:** Exact ISO/Verbal, Approximate, Partial, Range, Unknown
 - **Event Classes:** Communication, Financial, Cyber Access, Meeting, Incident, Observation

@@ -7,13 +7,14 @@ Provides:
 - Bidirectional character span mapping between raw text and normalized segments.
 """
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 
 @dataclass
 class SentenceSpan:
     """A sentence segment preserving its exact location in the original document."""
+
     sentence_id: int
     text: str
     clean_text: str
@@ -26,11 +27,46 @@ class TextPreprocessor:
 
     # Abbreviations that do NOT terminate sentences
     ABBREVIATIONS = {
-        "mr.", "mrs.", "ms.", "dr.", "prof.", "sgt.", "det.", "officer",
-        "corp.", "inc.", "ltd.", "llc.", "co.", "dept.",
-        "u.s.", "u.k.", "e.u.", "f.b.i.", "c.i.a.", "i.p.",
-        "jan.", "feb.", "mar.", "apr.", "jun.", "jul.", "aug.", "sep.", "sept.", "oct.", "nov.", "dec.",
-        "vs.", "approx.", "est.", "no.", "ref.", "p.", "pp.", "vol.",
+        "mr.",
+        "mrs.",
+        "ms.",
+        "dr.",
+        "prof.",
+        "sgt.",
+        "det.",
+        "officer",
+        "corp.",
+        "inc.",
+        "ltd.",
+        "llc.",
+        "co.",
+        "dept.",
+        "u.s.",
+        "u.k.",
+        "e.u.",
+        "f.b.i.",
+        "c.i.a.",
+        "i.p.",
+        "jan.",
+        "feb.",
+        "mar.",
+        "apr.",
+        "jun.",
+        "jul.",
+        "aug.",
+        "sep.",
+        "sept.",
+        "oct.",
+        "nov.",
+        "dec.",
+        "vs.",
+        "approx.",
+        "est.",
+        "no.",
+        "ref.",
+        "p.",
+        "pp.",
+        "vol.",
     }
 
     def clean_whitespace(self, text: str) -> str:
@@ -48,11 +84,10 @@ class TextPreprocessor:
 
         sentences: list[SentenceSpan] = []
         raw_length = len(text)
-        current_start = 0
         idx = 1
 
         # Match potential sentence boundary: period, exclamation, question mark, or double newline
-        pattern = re.compile(r'([.?!]+(?:\s+|\Z)|\n\s*\n+)')
+        pattern = re.compile(r"([.?!।]+(?:\s+|\Z)|\n\s*\n+)")
 
         last_pos = 0
         for match in pattern.finditer(text):

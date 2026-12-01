@@ -8,25 +8,24 @@ Handles:
 - Candidate duplicate and conflict detection across competing accounts.
 """
 
-from datetime import datetime, timezone
 import difflib
-from typing import Any
 import uuid
+from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.models import (
-    Entity,
+    ApprovalStatus,
     Event,
+    EventComment,
     EventEntity,
     EventSource,
+    EventStar,
     EventTime,
-    EvidenceFile,
     ReviewStatus,
-    TemporalPrecision,
 )
-from app.schemas.events import EventResponse, TimelineFilters
+from app.schemas.events import TimelineFilters
 
 
 class TimelineService:
@@ -39,37 +38,38 @@ class TimelineService:
         self,
         case_id: uuid.UUID,
         filters: TimelineFilters,
+        viewer_id: uuid.UUID | None = None,
+        starred_only: bool = False,
     ) -> dict[str, Any]:
         """
         Query, filter, and organize events into a chronological timeline with
         computed duplicate and conflict markers.
         """
-        query = (
-            select(Event)
-            .where(Event.case_id == case_id)
-            .options(
-                selectinload(Event.times),
-                selectinload(Event.sources),
-                selectinload(Event.entity_links).selectinload(EventEntity.entity),
-            )
-        )
+        conditions = [Event.case_id == case_id]
 
         # 1. Filter by review status
         if filters.review_status:
             try:
                 status_enum = ReviewStatus(filters.review_status)
-                query = query.where(Event.review_status == status_enum)
+                conditions.append(Event.review_status == status_enum)
+            except ValueError:
+                pass
+
+        if filters.approval_status:
+            try:
+                approval_enum = ApprovalStatus(filters.approval_status)
+                conditions.append(Event.approval_status == approval_enum)
             except ValueError:
                 pass
 
         # 2. Filter by event types
         if filters.event_types:
-            query = query.where(Event.event_type.in_(filters.event_types))
+            conditions.append(Event.event_type.in_(filters.event_types))
 
         # 3. Filter by search query
         if filters.search_query and filters.search_query.strip():
             sq = f"%{filters.search_query.strip()}%"
-            query = query.where(
+            conditions.append(
                 or_(
                     Event.description.ilike(sq),
                     Event.id.in_(
@@ -77,62 +77,74 @@ class TimelineService:
                     ),
                 )
             )
+        if filters.entity_ids:
+            conditions.append(Event.entity_links.any(EventEntity.entity_id.in_(filters.entity_ids)))
+        if filters.evidence_ids:
+            conditions.append(Event.sources.any(EventSource.evidence_id.in_(filters.evidence_ids)))
+        if filters.date_from:
+            conditions.append(Event.times.any(EventTime.normalized_start >= filters.date_from))
+        if filters.date_to:
+            conditions.append(Event.times.any(EventTime.normalized_start <= filters.date_to))
+        if starred_only:
+            conditions.append(
+                Event.id.in_(select(EventStar.event_id).where(EventStar.user_id == viewer_id))
+                if viewer_id
+                else false()
+            )
 
-        events = self.db.execute(query).scalars().all()
+        total = self.db.execute(select(func.count(Event.id)).where(*conditions)).scalar_one()
+        dated_condition = Event.times.any(EventTime.normalized_start.is_not(None))
+        total_dated = self.db.execute(
+            select(func.count(Event.id)).where(*conditions, dated_condition)
+        ).scalar_one()
 
-        # 4. Filter by date range and entity in Python for complex join constraints
-        filtered_events: list[Event] = []
-        for ev in events:
-            # Check entity filter
-            if filters.entity_ids:
-                event_ent_ids = {link.entity_id for link in ev.entity_links}
-                if not any(eid in event_ent_ids for eid in filters.entity_ids):
-                    continue
-
-            # Check evidence filter
-            if filters.evidence_ids:
-                event_ev_ids = {src.evidence_id for src in ev.sources}
-                if not any(ev_id in event_ev_ids for ev_id in filters.evidence_ids):
-                    continue
-
-            # Check temporal filter
-            if filters.date_from or filters.date_to:
-                ev_time = ev.times[0] if ev.times else None
-                if not ev_time or not ev_time.normalized_start:
-                    continue
-                if filters.date_from and ev_time.normalized_start < filters.date_from:
-                    continue
-                if filters.date_to and ev_time.normalized_start > filters.date_to:
-                    continue
-
-            filtered_events.append(ev)
-
-        # 5. Chronological Sorting:
-        # - Events with normalized_start are sorted chronologically.
-        # - Events without normalized_start (undated) appear at the end, sorted by created_at.
-        dated_events: list[Event] = []
-        undated_events: list[Event] = []
-
-        for ev in filtered_events:
-            t_obj = ev.times[0] if ev.times else None
-            if t_obj and t_obj.normalized_start:
-                dated_events.append(ev)
-            else:
-                undated_events.append(ev)
-
-        dated_events.sort(key=lambda x: x.times[0].normalized_start)
-        undated_events.sort(key=lambda x: x.created_at)
-
-        sorted_events = dated_events + undated_events
-
-        # 6. Apply pagination
-        total = len(sorted_events)
+        normalized_start = (
+            select(func.min(EventTime.normalized_start))
+            .where(EventTime.event_id == Event.id)
+            .correlate(Event)
+            .scalar_subquery()
+        )
         start_idx = (filters.page - 1) * filters.page_size
-        end_idx = start_idx + filters.page_size
-        paged_events = sorted_events[start_idx:end_idx]
+        query = (
+            select(Event)
+            .where(*conditions)
+            .options(
+                selectinload(Event.times),
+                selectinload(Event.sources),
+                selectinload(Event.entity_links).selectinload(EventEntity.entity),
+            )
+            .order_by(normalized_start.asc().nulls_last(), Event.created_at.asc())
+            .offset(start_idx)
+            .limit(filters.page_size)
+        )
+        paged_events = list(self.db.execute(query).scalars().all())
 
-        # 7. Candidate Duplicate and Conflict Analysis
-        duplicate_pairs, conflicts = self._detect_duplicates_and_conflicts(sorted_events)
+        # Per-user stars and comment counts for only the bounded result page.
+        page_ids = [event.id for event in paged_events]
+        starred_ids: set = set()
+        comment_counts: dict = {}
+        if page_ids:
+            if viewer_id:
+                starred_ids = set(
+                    self.db.execute(
+                        select(EventStar.event_id).where(
+                            EventStar.user_id == viewer_id,
+                            EventStar.event_id.in_(page_ids),
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            rows = self.db.execute(
+                select(EventComment.event_id, func.count(EventComment.id))
+                .where(EventComment.event_id.in_(page_ids))
+                .group_by(EventComment.event_id)
+            ).all()
+            comment_counts = {row[0]: row[1] for row in rows}
+
+        # Candidate analysis is bounded by page_size (max 200), rather than
+        # quadratic work over an unbounded case timeline.
+        duplicate_pairs, conflicts = self._detect_duplicates_and_conflicts(paged_events)
 
         # 8. Transform to response dicts
         result_items = []
@@ -144,6 +156,15 @@ class TimelineService:
                 "event_type": ev.event_type,
                 "description": ev.description,
                 "review_status": ev.review_status.value,
+                "approval_status": ev.approval_status.value,
+                "confidence": round(ev.confidence, 3),
+                "is_inferred": ev.is_inferred,
+                "reviewed_by": ev.reviewed_by,
+                "reviewed_at": ev.reviewed_at,
+                "review_comment": ev.review_comment,
+                "approved_by": ev.approved_by,
+                "approved_at": ev.approved_at,
+                "approval_comment": ev.approval_comment,
                 "extraction_method": ev.extraction_method,
                 "extraction_version": ev.extraction_version,
                 "created_at": ev.created_at,
@@ -174,13 +195,16 @@ class TimelineService:
                 ],
                 "entities": [
                     {
-                        "entity_id": l.entity.id,
-                        "entity_type": l.entity.entity_type,
-                        "canonical_label": l.entity.canonical_label,
-                        "relationship": l.relationship_label,
+                        "entity_id": link.entity.id,
+                        "entity_type": link.entity.entity_type,
+                        "canonical_label": link.entity.canonical_label,
+                        "relationship": link.relationship_label,
                     }
-                    for l in ev.entity_links if l.entity
+                    for link in ev.entity_links
+                    if link.entity
                 ],
+                "starred": ev.id in starred_ids,
+                "comment_count": comment_counts.get(ev.id, 0),
                 "has_conflict": ev_id_str in conflicts,
                 "conflict_details": conflicts.get(ev_id_str),
                 "potential_duplicate_of": duplicate_pairs.get(ev_id_str),
@@ -192,8 +216,8 @@ class TimelineService:
             "total": total,
             "page": filters.page,
             "page_size": filters.page_size,
-            "total_dated": len(dated_events),
-            "total_undated": len(undated_events),
+            "total_dated": total_dated,
+            "total_undated": total - total_dated,
         }
 
     def _detect_duplicates_and_conflicts(
@@ -210,14 +234,24 @@ class TimelineService:
         n = len(events)
         for i in range(n):
             ev1 = events[i]
-            t1 = ev1.times[0].normalized_start if ev1.times and ev1.times[0].normalized_start else None
+            t1 = (
+                ev1.times[0].normalized_start
+                if ev1.times and ev1.times[0].normalized_start
+                else None
+            )
 
             for j in range(i + 1, n):
                 ev2 = events[j]
-                t2 = ev2.times[0].normalized_start if ev2.times and ev2.times[0].normalized_start else None
+                t2 = (
+                    ev2.times[0].normalized_start
+                    if ev2.times and ev2.times[0].normalized_start
+                    else None
+                )
 
                 # Lexical similarity of description
-                sim = difflib.SequenceMatcher(None, ev1.description.lower(), ev2.description.lower()).ratio()
+                sim = difflib.SequenceMatcher(
+                    None, ev1.description.lower(), ev2.description.lower()
+                ).ratio()
 
                 # If both are dated and within 2 hours
                 if t1 and t2:
@@ -228,8 +262,16 @@ class TimelineService:
 
                 # Check for entity conflict (competing accounts)
                 # If both mention the same person but have differing actions at same time
-                ent1_people = {l.entity.canonical_label.lower() for l in ev1.entity_links if l.entity and l.entity.entity_type == "PERSON"}
-                ent2_people = {l.entity.canonical_label.lower() for l in ev2.entity_links if l.entity and l.entity.entity_type == "PERSON"}
+                ent1_people = {
+                    link.entity.canonical_label.lower()
+                    for link in ev1.entity_links
+                    if link.entity and link.entity.entity_type == "PERSON"
+                }
+                ent2_people = {
+                    link.entity.canonical_label.lower()
+                    for link in ev2.entity_links
+                    if link.entity and link.entity.entity_type == "PERSON"
+                }
                 shared_people = ent1_people.intersection(ent2_people)
 
                 if shared_people and t1 and t2:

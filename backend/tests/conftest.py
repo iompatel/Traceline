@@ -14,7 +14,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 # Ensure we use test settings BEFORE importing app modules
-os.environ["DATABASE_URL"] = "postgresql+psycopg://traceline:traceline@localhost:5432/traceline_test"
+os.environ["DATABASE_URL"] = (
+    "postgresql+psycopg://traceline:traceline@localhost:5432/traceline_test"
+)
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["DEBUG"] = "false"
 os.environ["SECRET_KEY"] = "test-secret-key-not-for-production"
@@ -24,7 +26,6 @@ from app.core.database import Base, get_db
 from app.core.security import hash_password
 from app.db.models import Role, User, UserRole
 from app.main import app
-
 
 # ── Test database setup ──────────────────────────────────────────
 TEST_DB_URL = os.environ["DATABASE_URL"]
@@ -45,6 +46,7 @@ def setup_test_database():
             {"name": "admin", "description": "Admin"},
             {"name": "investigator", "description": "Investigator"},
             {"name": "reviewer", "description": "Reviewer"},
+            {"name": "approver", "description": "Approver"},
             {"name": "viewer", "description": "Viewer"},
         ]:
             existing = db.query(Role).filter_by(name=role_data["name"]).first()
@@ -74,6 +76,7 @@ def client(db_session: Session):
     Uses the same test database session factory so auth service
     can read committed test data.
     """
+
     def _override_get_db():
         s = TestSession()
         try:
@@ -88,6 +91,7 @@ def client(db_session: Session):
 
 
 # ── Helper to create test users ──────────────────────────────────
+
 
 def _create_test_user(db: Session, role_name: str, prefix: str, password: str) -> User:
     """Create a test user with a specific role and commit to DB."""
@@ -114,7 +118,9 @@ def admin_user(db_session: Session) -> User:
     yield user
     # Cleanup: delete user and related data
     db_session.execute(text("DELETE FROM sessions WHERE user_id = :uid"), {"uid": str(user.id)})
-    db_session.execute(text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(
+        text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)}
+    )
     db_session.execute(text("DELETE FROM user_roles WHERE user_id = :uid"), {"uid": str(user.id)})
     db_session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": str(user.id)})
     db_session.commit()
@@ -126,7 +132,9 @@ def investigator_user(db_session: Session) -> User:
     user = _create_test_user(db_session, "investigator", "investigator", "TestInvest@123")
     yield user
     db_session.execute(text("DELETE FROM sessions WHERE user_id = :uid"), {"uid": str(user.id)})
-    db_session.execute(text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(
+        text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)}
+    )
     db_session.execute(text("DELETE FROM user_roles WHERE user_id = :uid"), {"uid": str(user.id)})
     db_session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": str(user.id)})
     db_session.commit()
@@ -138,7 +146,37 @@ def viewer_user(db_session: Session) -> User:
     user = _create_test_user(db_session, "viewer", "viewer", "TestViewer@123")
     yield user
     db_session.execute(text("DELETE FROM sessions WHERE user_id = :uid"), {"uid": str(user.id)})
-    db_session.execute(text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(
+        text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)}
+    )
+    db_session.execute(text("DELETE FROM user_roles WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": str(user.id)})
+    db_session.commit()
+
+
+@pytest.fixture
+def reviewer_user(db_session: Session) -> User:
+    """Create and commit a reviewer user for independent review tests."""
+    user = _create_test_user(db_session, "reviewer", "reviewer", "TestReview@123")
+    yield user
+    db_session.execute(text("DELETE FROM sessions WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(
+        text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)}
+    )
+    db_session.execute(text("DELETE FROM user_roles WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": str(user.id)})
+    db_session.commit()
+
+
+@pytest.fixture
+def approver_user(db_session: Session) -> User:
+    """Create and commit an approver user for final-decision tests."""
+    user = _create_test_user(db_session, "approver", "approver", "TestApprove@123")
+    yield user
+    db_session.execute(text("DELETE FROM sessions WHERE user_id = :uid"), {"uid": str(user.id)})
+    db_session.execute(
+        text("DELETE FROM case_memberships WHERE user_id = :uid"), {"uid": str(user.id)}
+    )
     db_session.execute(text("DELETE FROM user_roles WHERE user_id = :uid"), {"uid": str(user.id)})
     db_session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": str(user.id)})
     db_session.commit()

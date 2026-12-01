@@ -2,10 +2,9 @@
 Advanced Search, Grounded Q&A, and Cross-Document Correlation API Routes.
 """
 
-from typing import Any
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -23,8 +22,8 @@ class QuestionRequest(BaseModel):
 @router.get("/cases/{case_id}/search")
 def search_case_evidence(
     case_id: uuid.UUID,
-    q: str = Query(..., min_length=2),
-    current_user: CurrentUser = None,
+    current_user: CurrentUser,
+    q: str = Query(..., min_length=2, max_length=500),
     db: Session = Depends(get_db),
 ):
     """Search extracted text across all case evidence with matched character offsets."""
@@ -38,7 +37,7 @@ def search_case_evidence(
 def question_answering(
     case_id: uuid.UUID,
     body: QuestionRequest,
-    current_user: CurrentUser = None,
+    current_user: CurrentUser,
     db: Session = Depends(get_db),
 ):
     """
@@ -53,7 +52,7 @@ def question_answering(
 @router.get("/cases/{case_id}/correlations")
 def get_cross_document_correlations(
     case_id: uuid.UUID,
-    current_user: CurrentUser = None,
+    current_user: CurrentUser,
     db: Session = Depends(get_db),
 ):
     """Discover entities that connect multiple separate evidence files in the case."""

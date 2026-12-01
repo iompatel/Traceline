@@ -12,23 +12,35 @@ Integrates spaCy when available, layered with domain-specific forensic regex
 and heuristic extractors that guarantee zero hallucination of offsets.
 """
 
-from dataclasses import dataclass, field
 import logging
 import re
+import threading
+from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 logger = logging.getLogger("traceline.nlp.entities")
+_SPACY_LOCK = threading.Lock()
+
+
+@lru_cache(maxsize=2)
+def _load_spacy_model(model_name: str):
+    """Load each configured spaCy model once per process."""
+    import spacy  # type: ignore
+
+    return spacy.load(model_name)
 
 
 @dataclass
 class ExtractedEntity:
     """An identified entity span grounded in the source text."""
-    label: str            # PERSON, ORGANIZATION, LOCATION, IDENTIFIER
-    text: str             # Exact surface form in original document
-    start_offset: int     # Character start offset in document
-    end_offset: int       # Character end offset in document
-    confidence: float     # 0.0 - 1.0 confidence indicator
-    source: str           # e.g., 'spacy', 'regex_ip', 'regex_email', 'rule_honorific'
+
+    label: str  # PERSON, ORGANIZATION, LOCATION, IDENTIFIER
+    text: str  # Exact surface form in original document
+    start_offset: int  # Character start offset in document
+    end_offset: int  # Character end offset in document
+    confidence: float  # 0.0 - 1.0 confidence indicator
+    source: str  # e.g., 'spacy', 'regex_ip', 'regex_email', 'rule_honorific'
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -37,37 +49,87 @@ class NamedEntityRecognizer:
 
     # Regex patterns for forensic identifiers
     IP_PATTERN = re.compile(
-        r'\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b'
+        r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b"
     )
-    EMAIL_PATTERN = re.compile(
-        r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,7}\b'
-    )
-    PHONE_PATTERN = re.compile(
-        r'(?:\+?1[-. ]?)?(?:\(?\d{3}\)?[-. ]?)?\d{3}[-. ]?\d{4}\b'
-    )
+    EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,7}\b")
+    PHONE_PATTERN = re.compile(r"(?:\+?1[-. ]?)?(?:\(?\d{3}\)?[-. ]?)?\d{3}[-. ]?\d{4}\b")
     TRANSACTION_ID_PATTERN = re.compile(
-        r'\b(?:TX|REF|ACC|CASE|INV|LOG)[-_]?[A-Z0-9]{4,16}\b', re.IGNORECASE
+        r"\b(?:TX|REF|ACC|CASE|INV|LOG)(?:[-_][A-Z0-9]{3,16}|(?=[A-Z0-9]*\d)[A-Z0-9]{4,16})\b",
+        re.IGNORECASE,
     )
 
     # Heuristic titles for PERSON extraction
     HONORIFIC_PATTERN = re.compile(
-        r'\b(?:Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Agent|Det\.|Officer|Inspector|Capt\.|Col\.)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b'
+        r"\b(?:Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Agent|Det\.|Officer|Inspector|Capt\.|Col\.)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b"
     )
 
     # Standard forensic corporate suffixes
     ORG_PATTERN = re.compile(
-        r'\b([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)*\s+(?:Inc\.|Corp\.|LLC|Ltd\.|Co\.|Bank|Enterprises|Solutions|Holdings|Group|Technologies))\b'
+        r"\b([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)*\s+(?:Inc\.|Corp\.|LLC|Ltd\.|Co\.|Bank|Enterprises|Solutions|Holdings|Group|Technologies))\b"
     )
+
+    # CSV headers and workflow tokens are frequently mis-tagged by statistical
+    # NER as people/organisations. They are structural metadata, not entities.
+    STRUCTURAL_TOKEN_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
+    WORKFLOW_TOKENS = {
+        "completed",
+        "pending",
+        "accepted",
+        "rejected",
+        "corrected",
+        "failed",
+        "processing",
+        "queued",
+        "running",
+        "open",
+        "closed",
+        "active",
+        "inactive",
+        "true",
+        "false",
+        "null",
+    }
+    ORG_SUFFIX_PATTERN = re.compile(
+        r"\b(?:Inc\.?|Corp\.?|LLC|Ltd\.?|Co\.|Bank|Enterprises|Solutions|Holdings|Group|Technologies)\b",
+        re.IGNORECASE,
+    )
+
+    PERSON_TITLE_PREFIX = re.compile(
+        r"^(?:Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Prof\.?|Agent|Special Agent|Det\.?|"
+        r"Officer|Inspector|Capt\.?|Col\.?)\s+",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def canonicalize(cls, label: str, surface: str) -> str:
+        """Normalize aliases without inventing identity links."""
+        value = re.sub(r"\s+", " ", surface).strip(" \t\r\n,;:")
+        if label == "PERSON":
+            value = cls.PERSON_TITLE_PREFIX.sub("", value).strip()
+        if label == "IDENTIFIER" and "@" in value:
+            value = value.lower()
+        return value
+
+    @classmethod
+    def _is_structural_noise(cls, text: str, label: str) -> bool:
+        """Reject CSV field names and status words misclassified as named entities."""
+        value = text.strip()
+        if not value or label not in ("PERSON", "ORGANIZATION", "LOCATION"):
+            return False
+        if cls.STRUCTURAL_TOKEN_PATTERN.fullmatch(value):
+            return True
+        return value.lower() in cls.WORKFLOW_TOKENS
 
     def __init__(self, spacy_model: str = "en_core_web_sm"):
         self.nlp = None
         try:
-            import spacy  # type: ignore
             try:
-                self.nlp = spacy.load(spacy_model)
+                self.nlp = _load_spacy_model(spacy_model)
                 logger.info("Loaded spaCy model: %s", spacy_model)
             except Exception as e:
-                logger.warning("Could not load spaCy model '%s': %s. Falling back to rules.", spacy_model, e)
+                logger.warning(
+                    "Could not load spaCy model '%s': %s. Falling back to rules.", spacy_model, e
+                )
         except ImportError:
             logger.info("spaCy not installed; using built-in deterministic entity extractor.")
 
@@ -169,7 +231,8 @@ class NamedEntityRecognizer:
             try:
                 # Limit length to avoid catastrophic memory consumption on untrusted giant text
                 chunk = text[:1000000]
-                doc = self.nlp(chunk)
+                with _SPACY_LOCK:
+                    doc = self.nlp(chunk)
                 for ent in doc.ents:
                     mapped_label = None
                     if ent.label_ == "PERSON":
@@ -180,6 +243,8 @@ class NamedEntityRecognizer:
                         mapped_label = "LOCATION"
 
                     if mapped_label:
+                        if self._is_structural_noise(ent.text, mapped_label):
+                            continue
                         entities.append(
                             ExtractedEntity(
                                 label=mapped_label,
@@ -191,10 +256,31 @@ class NamedEntityRecognizer:
                             )
                         )
             except Exception as e:
-                logger.warning("spaCy processing error: %e", e)
+                logger.warning("spaCy processing error: %s", e)
 
         # 5. Overlap Deduplication: sort by start offset then by length descending
-        return self._deduplicate_entities(entities)
+        return self._reconcile_types(self._deduplicate_entities(entities))
+
+    @classmethod
+    def _reconcile_types(cls, entities: list[ExtractedEntity]) -> list[ExtractedEntity]:
+        """Resolve cross-type duplicates (e.g. a person also tagged as an org by spaCy)."""
+        person_names = {e.text.strip().lower() for e in entities if e.label == "PERSON"}
+        reconciled: list[ExtractedEntity] = []
+        seen: set[tuple[str, str]] = set()
+        for ent in entities:
+            key = (ent.label, ent.text.strip().lower())
+            if key in seen:
+                continue
+            # A personal name without a corporate suffix is not an organisation.
+            if (
+                ent.label == "ORGANIZATION"
+                and ent.text.strip().lower() in person_names
+                and not cls.ORG_SUFFIX_PATTERN.search(ent.text)
+            ):
+                continue
+            seen.add(key)
+            reconciled.append(ent)
+        return reconciled
 
     def _deduplicate_entities(self, entities: list[ExtractedEntity]) -> list[ExtractedEntity]:
         """Eliminate overlapping entity boundaries, prioritizing high confidence and longer spans."""

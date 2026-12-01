@@ -7,7 +7,7 @@ not in the route handlers.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,7 +20,12 @@ from app.core.security import (
     password_needs_rehash,
     verify_password,
 )
-from app.db.models import Role, Session as SessionModel, User, UserRole
+from app.db.models import Role, User, UserRole
+from app.db.models import Session as SessionModel
+
+# Equalize the expensive password-verification path for unknown and known
+# accounts so registration state is not exposed through response timing.
+_DUMMY_PASSWORD_HASH = hash_password("traceline-dummy-password-never-valid")
 
 
 class AuthService:
@@ -32,7 +37,11 @@ class AuthService:
     # ── Registration ─────────────────────────────────────────────
 
     def register_user(
-        self, full_name: str, email: str, password: str, role_names: list[str] | None = None,
+        self,
+        full_name: str,
+        email: str,
+        password: str,
+        role_names: list[str] | None = None,
     ) -> User:
         """
         Create a new user with hashed password and default role.
@@ -56,9 +65,11 @@ class AuthService:
         # Assign roles
         if role_names is None:
             role_names = ["viewer"]
-        roles = self.db.execute(
-            select(Role).where(Role.name.in_(role_names))
-        ).scalars().all()
+        roles = self.db.execute(select(Role).where(Role.name.in_(role_names))).scalars().all()
+        missing_roles = set(role_names) - {role.name for role in roles}
+        if missing_roles:
+            self.db.rollback()
+            raise ValueError(f"Invalid roles: {', '.join(sorted(missing_roles))}")
         for role in roles:
             self.db.add(UserRole(user_id=user.id, role_id=role.id))
 
@@ -73,11 +84,10 @@ class AuthService:
         Verify credentials. Returns the User if valid, None otherwise.
         Also handles transparent password rehashing if parameters have changed.
         """
-        user = self.db.execute(
-            select(User).where(User.email == email.lower())
-        ).scalar_one_or_none()
+        user = self.db.execute(select(User).where(User.email == email.lower())).scalar_one_or_none()
 
         if user is None:
+            verify_password(password, _DUMMY_PASSWORD_HASH)
             return None
         if not user.is_active:
             return None
@@ -92,7 +102,10 @@ class AuthService:
         return user
 
     def create_session(
-        self, user: User, ip_address: str | None = None, user_agent: str | None = None,
+        self,
+        user: User,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
     ) -> tuple[str, SessionModel]:
         """
         Create a server-side session. Returns (raw_token, session_record).
@@ -104,9 +117,7 @@ class AuthService:
             token_hash=hash_token(raw_token),
             ip_address=ip_address,
             user_agent=user_agent[:500] if user_agent else None,
-            expires_at=datetime.now(timezone.utc) + timedelta(
-                seconds=settings.SESSION_MAX_AGE_SECONDS
-            ),
+            expires_at=datetime.now(UTC) + timedelta(seconds=settings.SESSION_MAX_AGE_SECONDS),
         )
         self.db.add(session)
         self.db.commit()
@@ -123,16 +134,14 @@ class AuthService:
         session = self.db.execute(
             select(SessionModel).where(
                 SessionModel.token_hash == token_h,
-                SessionModel.expires_at > datetime.now(timezone.utc),
+                SessionModel.expires_at > datetime.now(UTC),
             )
         ).scalar_one_or_none()
 
         if session is None:
             return None
 
-        user = self.db.execute(
-            select(User).where(User.id == session.user_id)
-        ).scalar_one_or_none()
+        user = self.db.execute(select(User).where(User.id == session.user_id)).scalar_one_or_none()
 
         if user is None or not user.is_active:
             return None
@@ -153,15 +162,18 @@ class AuthService:
             return True
         return False
 
-    def destroy_all_user_sessions(self, user_id: uuid.UUID) -> int:
+    def destroy_all_user_sessions(self, user_id: uuid.UUID, *, commit: bool = True) -> int:
         """Delete all sessions for a user (e.g., on password change). Returns count."""
-        sessions = self.db.execute(
-            select(SessionModel).where(SessionModel.user_id == user_id)
-        ).scalars().all()
+        sessions = (
+            self.db.execute(select(SessionModel).where(SessionModel.user_id == user_id))
+            .scalars()
+            .all()
+        )
         count = len(sessions)
         for s in sessions:
             self.db.delete(s)
-        self.db.commit()
+        if commit:
+            self.db.commit()
         return count
 
     # ── Password change ──────────────────────────────────────────
@@ -174,6 +186,5 @@ class AuthService:
         if not verify_password(current_password, user.password_hash):
             return False
         user.password_hash = hash_password(new_password)
-        self.db.commit()
-        self.destroy_all_user_sessions(user.id)
+        self.destroy_all_user_sessions(user.id, commit=False)
         return True

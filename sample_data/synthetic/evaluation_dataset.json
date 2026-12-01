@@ -44,5 +44,95 @@
       {"event_type": "financial", "trigger": "wired"},
       {"event_type": "cyber_access", "trigger": "executed"}
     ]
+  },
+  {
+    "id": "eval-doc-3",
+    "text": "On 2025-01-12T16:45:00Z, Dr. Maya Patel emailed analyst Robert King at robert.king@example.com and reported the missing drive.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "Maya Patel"},
+      {"label": "PERSON", "text": "Robert King"},
+      {"label": "IDENTIFIER", "text": "robert.king@example.com"}
+    ],
+    "ground_truth_times": [
+      {"raw": "2025-01-12T16:45:00Z", "precision": "exact"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "communication", "trigger": "emailed"}
+    ]
+  },
+  {
+    "id": "eval-doc-4",
+    "text": "During March 2023, Officer Elena Ruiz discovered account ACC-77KQ9 and contacted Northstar Holdings.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "Elena Ruiz"},
+      {"label": "IDENTIFIER", "text": "ACC-77KQ9"},
+      {"label": "ORGANIZATION", "text": "Northstar Holdings"}
+    ],
+    "ground_truth_times": [
+      {"raw": "March 2023", "precision": "partial"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "general", "trigger": "discovered"}
+    ]
+  },
+  {
+    "id": "eval-doc-5",
+    "text": "At 14:20, Inspector Daniel Cho downloaded archive LOG-8821 from IP 203.0.113.8.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "Daniel Cho"},
+      {"label": "IDENTIFIER", "text": "LOG-8821"},
+      {"label": "IDENTIFIER", "text": "203.0.113.8"}
+    ],
+    "ground_truth_times": [
+      {"raw": "14:20", "precision": "partial"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "cyber_access", "trigger": "downloaded"}
+    ]
+  },
+  {
+    "id": "eval-doc-6",
+    "text": "On November 8, 2024, Ms. Priya Shah paid Meridian Logistics and sent an email to counsel@example.org.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "Priya Shah"},
+      {"label": "ORGANIZATION", "text": "Meridian Logistics"},
+      {"label": "IDENTIFIER", "text": "counsel@example.org"}
+    ],
+    "ground_truth_times": [
+      {"raw": "November 8, 2024", "precision": "partial"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "financial", "trigger": "paid"}
+    ]
+  },
+  {
+    "id": "eval-doc-7",
+    "text": "From 2:00 PM to 4:00 PM UTC on 2024-06-01, Agent Liam Brooks accessed the gateway and modified server records.",
+    "ground_truth_entities": [
+      {"label": "PERSON", "text": "Liam Brooks"}
+    ],
+    "ground_truth_times": [
+      {"raw": "from 2:00 PM to 4:00 PM UTC", "precision": "range"},
+      {"raw": "2024-06-01", "precision": "partial"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "cyber_access", "trigger": "accessed"}
+    ]
+  },
+  {
+    "id": "eval-doc-8",
+    "text": "Circa 2021, Acme Financial Corp purchased equipment. On 2024-02-03T11:10:00+05:30, Mr. Ravi Mehta called the auditor.",
+    "ground_truth_entities": [
+      {"label": "ORGANIZATION", "text": "Acme Financial Corp"},
+      {"label": "PERSON", "text": "Ravi Mehta"}
+    ],
+    "ground_truth_times": [
+      {"raw": "Circa 2021", "precision": "approximate"},
+      {"raw": "2024-02-03T11:10:00+05:30", "precision": "exact"}
+    ],
+    "ground_truth_events": [
+      {"event_type": "financial", "trigger": "purchased"},
+      {"event_type": "communication", "trigger": "called"}
+    ]
   }
 ]

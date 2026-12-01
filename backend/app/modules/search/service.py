@@ -8,26 +8,21 @@ Provides:
 - Candidate contradiction detection (highlights conflicting timestamps or opposing statements).
 """
 
-from dataclasses import dataclass
 import re
-from typing import Any
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Entity, Event, EventEntity, EventSource, EventTime, EvidenceExtraction, EvidenceFile
-
-
-@dataclass
-class SearchResult:
-    evidence_id: uuid.UUID
-    original_name: str
-    match_quote: str
-    score: float
-    page_number: int | None
-    start_offset: int
-    end_offset: int
+from app.db.models import (
+    Entity,
+    Event,
+    EventEntity,
+    EventSource,
+    EvidenceExtraction,
+    EvidenceFile,
+)
 
 
 class EvidenceSearchService:
@@ -36,46 +31,79 @@ class EvidenceSearchService:
     def __init__(self, db: Session):
         self.db = db
 
+    STOP_WORDS = {
+        "about",
+        "after",
+        "before",
+        "could",
+        "from",
+        "have",
+        "into",
+        "that",
+        "their",
+        "there",
+        "these",
+        "this",
+        "what",
+        "when",
+        "where",
+        "which",
+        "with",
+        "would",
+        "were",
+        "was",
+        "the",
+        "and",
+        "for",
+        "who",
+        "why",
+    }
+
     def search_evidence(self, case_id: uuid.UUID, query_text: str) -> list[dict[str, Any]]:
         """Perform search across all evidence extractions for a given case."""
         if not query_text or not query_text.strip():
             return []
 
-        extractions = (
-            self.db.execute(
-                select(EvidenceExtraction, EvidenceFile)
-                .join(EvidenceFile, EvidenceFile.id == EvidenceExtraction.evidence_id)
-                .where(EvidenceFile.case_id == case_id)
-            )
-            .all()
-        )
+        extractions = self.db.execute(
+            select(EvidenceExtraction, EvidenceFile)
+            .join(EvidenceFile, EvidenceFile.id == EvidenceExtraction.evidence_id)
+            .where(EvidenceFile.case_id == case_id)
+        ).all()
 
-        results = []
-        tokens = [t.lower() for t in query_text.strip().split() if len(t) > 2]
+        results: list[dict[str, Any]] = []
+        tokens = [
+            token.lower()
+            for token in re.findall(r"[A-Za-z0-9@._-]{3,}", query_text)
+            if token.lower() not in self.STOP_WORDS
+        ]
         if not tokens:
-            tokens = [query_text.strip().lower()]
+            return []
 
         for extraction, ev_file in extractions:
             text = extraction.raw_text or ""
-            text_lower = text.lower()
-
-            for token in tokens:
-                for match in re.finditer(re.escape(token), text_lower):
-                    idx = match.start()
-                    # Extract surrounding context snippet (100 chars before and after)
-                    start = max(0, idx - 100)
-                    end = min(len(text), idx + len(token) + 100)
-                    snippet = text[start:end].replace("\n", " ").strip()
-
-                    results.append({
+            for sentence_match in re.finditer(r"[^.!?\n]+(?:[.!?]+|$)", text):
+                snippet = sentence_match.group(0).strip()
+                if not snippet:
+                    continue
+                lowered = snippet.lower()
+                matched = sorted({token for token in tokens if token in lowered})
+                if not matched:
+                    continue
+                coverage = len(matched) / len(set(tokens))
+                frequency = sum(lowered.count(token) for token in matched)
+                results.append(
+                    {
                         "evidence_id": ev_file.id,
                         "original_name": ev_file.original_name,
-                        "match_quote": f"...{snippet}...",
-                        "start_offset": start,
-                        "end_offset": end,
-                        "matched_term": token,
-                    })
+                        "match_quote": snippet,
+                        "start_offset": sentence_match.start(),
+                        "end_offset": sentence_match.end(),
+                        "matched_terms": matched,
+                        "relevance": round(coverage + min(frequency, 5) * 0.05, 3),
+                    }
+                )
 
+        results.sort(key=lambda item: (-item["relevance"], item["original_name"]))
         return results[:30]
 
     def answer_question(self, case_id: uuid.UUID, question: str) -> dict[str, Any]:
@@ -96,18 +124,20 @@ class EvidenceSearchService:
 
         # Construct evidence-grounded summary from top citations
         citations = []
-        snippets = []
         for hit in search_hits[:3]:
-            citations.append({
-                "evidence_id": hit["evidence_id"],
-                "original_name": hit["original_name"],
-                "quote": hit["match_quote"],
-            })
-            snippets.append(hit["match_quote"])
+            citations.append(
+                {
+                    "evidence_id": hit["evidence_id"],
+                    "original_name": hit["original_name"],
+                    "quote": hit["match_quote"],
+                }
+            )
 
         answer_text = (
-            f"Based on the source evidence in {citations[0]['original_name']}, "
-            f"the documents state: \"{citations[0]['quote'].replace('...', '').strip()}\"."
+            "Relevant source passages were found. TraceLine does not infer facts beyond "
+            "the cited text; review the quotations below to answer the question. The "
+            f"highest-ranked passage is from {citations[0]['original_name']}: "
+            f'"{citations[0]["quote"]}"'
         )
 
         return {
@@ -120,20 +150,22 @@ class EvidenceSearchService:
     def correlate_cross_document_entities(self, case_id: uuid.UUID) -> list[dict[str, Any]]:
         """Identify entities that appear across two or more distinct evidence documents."""
         # Find all event entities and their evidence files
-        links = (
-            self.db.execute(
-                select(Entity.canonical_label, Entity.entity_type, EventSource.evidence_id, EvidenceFile.original_name)
-                .join(EventEntity, EventEntity.entity_id == Entity.id)
-                .join(Event, Event.id == EventEntity.event_id)
-                .join(EventSource, EventSource.event_id == Event.id)
-                .join(EvidenceFile, EvidenceFile.id == EventSource.evidence_id)
-                .where(Entity.case_id == case_id)
+        links = self.db.execute(
+            select(
+                Entity.canonical_label,
+                Entity.entity_type,
+                EventSource.evidence_id,
+                EvidenceFile.original_name,
             )
-            .all()
-        )
+            .join(EventEntity, EventEntity.entity_id == Entity.id)
+            .join(Event, Event.id == EventEntity.event_id)
+            .join(EventSource, EventSource.event_id == Event.id)
+            .join(EvidenceFile, EvidenceFile.id == EventSource.evidence_id)
+            .where(Entity.case_id == case_id)
+        ).all()
 
         # Map canonical_label -> set of (evidence_id, original_name)
-        ent_map: dict[str, dict[str, Any]] = {}
+        ent_map: dict[tuple[str, str], dict[str, Any]] = {}
         for label, e_type, ev_id, ev_name in links:
             key = (label, e_type)
             if key not in ent_map:
@@ -148,11 +180,13 @@ class EvidenceSearchService:
         correlated = []
         for (label, e_type), data in ent_map.items():
             if len(data["files"]) >= 2:
-                correlated.append({
-                    "canonical_label": label,
-                    "entity_type": e_type,
-                    "documents_count": len(data["files"]),
-                    "documents": [{"id": fid, "name": fname} for fid, fname in data["files"]],
-                })
+                correlated.append(
+                    {
+                        "canonical_label": label,
+                        "entity_type": e_type,
+                        "documents_count": len(data["files"]),
+                        "documents": [{"id": fid, "name": fname} for fid, fname in data["files"]],
+                    }
+                )
 
         return sorted(correlated, key=lambda x: x["documents_count"], reverse=True)

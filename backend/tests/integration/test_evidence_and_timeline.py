@@ -5,7 +5,6 @@ End-to-End Integration tests for Evidence Intake, Processing, Timeline, Review, 
 import io
 import uuid
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -15,18 +14,40 @@ from tests.conftest import login_as
 class TestEvidenceAndTimelineLifecycle:
     """Complete vertical slice test from upload to timeline to report export."""
 
-    def test_full_pipeline_flow(self, client: TestClient, investigator_user, viewer_user, db_session):
+    def test_full_pipeline_flow(
+        self,
+        client: TestClient,
+        investigator_user,
+        reviewer_user,
+        approver_user,
+        viewer_user,
+        db_session,
+    ):
         # 1. Login as investigator
         login_as(client, investigator_user.email, "TestInvest@123")
 
         # 2. Create a Case
-        case_resp = client.post("/api/v1/cases", json={
-            "title": "Operation Nightfall",
-            "case_number": f"NF-{uuid.uuid4().hex[:6]}",
-            "description": "Investigation into unauthorized system exfiltration.",
-        })
+        case_resp = client.post(
+            "/api/v1/cases",
+            json={
+                "title": "Operation Nightfall",
+                "case_number": f"NF-{uuid.uuid4().hex[:6]}",
+                "description": "Investigation into unauthorized system exfiltration.",
+            },
+        )
         assert case_resp.status_code == 201
         case_id = case_resp.json()["id"]
+        for user, role in (
+            (reviewer_user, "reviewer"),
+            (approver_user, "approver"),
+        ):
+            assert (
+                client.post(
+                    f"/api/v1/cases/{case_id}/members",
+                    json={"user_id": str(user.id), "membership_role": role},
+                ).status_code
+                == 201
+            )
 
         # 3. Upload Evidence (synthetic incident log text file)
         evidence_content = (
@@ -68,7 +89,11 @@ class TestEvidenceAndTimelineLifecycle:
         assert len(events) >= 3
 
         # Verify chronological ordering
-        dated_times = [e["times"][0]["normalized_start"] for e in events if e["times"] and e["times"][0]["normalized_start"]]
+        dated_times = [
+            e["times"][0]["normalized_start"]
+            for e in events
+            if e["times"] and e["times"][0]["normalized_start"]
+        ]
         assert dated_times == sorted(dated_times)
 
         # 7. Check Source Grounding for an event
@@ -79,6 +104,7 @@ class TestEvidenceAndTimelineLifecycle:
         assert source_quote in evidence_content
 
         # 8. Human Review: Accept the first event
+        login_as(client, reviewer_user.email, "TestReview@123")
         review_resp = client.post(
             f"/api/v1/events/{event_id}/review",
             json={"action": "accept", "comment": "Verified against network timestamps."},
@@ -99,6 +125,15 @@ class TestEvidenceAndTimelineLifecycle:
         assert correct_resp.status_code == 200
         assert correct_resp.json()["review_status"] == "corrected"
 
+        # 9b. Assigned supervisor gives the final approval.
+        login_as(client, approver_user.email, "TestApprove@123")
+        approval = client.post(
+            f"/api/v1/events/{event_id}/approval",
+            json={"action": "approve", "comment": "Final source check complete."},
+        )
+        assert approval.status_code == 200
+        assert approval.json()["approval_status"] == "approved"
+
         # 10. Audit Trail Inspection
         audit_resp = client.get(f"/api/v1/cases/{case_id}/audit")
         assert audit_resp.status_code == 200
@@ -109,8 +144,10 @@ class TestEvidenceAndTimelineLifecycle:
         assert "process_evidence" in actions
         assert "review_event_accept" in actions
         assert "review_event_correct" in actions
+        assert "approve_event_approve" in actions
 
         # 11. Generate PDF, CSV, and JSON Reports
+        login_as(client, investigator_user.email, "TestInvest@123")
         for fmt in ["json", "csv", "pdf"]:
             report_resp = client.post(
                 f"/api/v1/cases/{case_id}/exports",
@@ -133,16 +170,41 @@ class TestEvidenceAndTimelineLifecycle:
         assert forbidden_resp.status_code == 403
 
         # Cleanup test records
-        db_session.execute(text("DELETE FROM report_exports WHERE case_id = :cid"), {"cid": case_id})
+        db_session.execute(
+            text("DELETE FROM report_exports WHERE case_id = :cid"), {"cid": case_id}
+        )
         db_session.execute(text("DELETE FROM audit_logs WHERE case_id = :cid"), {"cid": case_id})
-        db_session.execute(text("DELETE FROM event_entities WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"), {"cid": case_id})
-        db_session.execute(text("DELETE FROM event_sources WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"), {"cid": case_id})
-        db_session.execute(text("DELETE FROM event_times WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"), {"cid": case_id})
+        db_session.execute(
+            text(
+                "DELETE FROM event_entities WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"
+            ),
+            {"cid": case_id},
+        )
+        db_session.execute(
+            text(
+                "DELETE FROM event_sources WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"
+            ),
+            {"cid": case_id},
+        )
+        db_session.execute(
+            text(
+                "DELETE FROM event_times WHERE event_id IN (SELECT id FROM events WHERE case_id = :cid)"
+            ),
+            {"cid": case_id},
+        )
         db_session.execute(text("DELETE FROM events WHERE case_id = :cid"), {"cid": case_id})
         db_session.execute(text("DELETE FROM entities WHERE case_id = :cid"), {"cid": case_id})
-        db_session.execute(text("DELETE FROM processing_jobs WHERE evidence_id = :eid"), {"eid": evidence_id})
-        db_session.execute(text("DELETE FROM evidence_extractions WHERE evidence_id = :eid"), {"eid": evidence_id})
-        db_session.execute(text("DELETE FROM evidence_files WHERE case_id = :cid"), {"cid": case_id})
-        db_session.execute(text("DELETE FROM case_memberships WHERE case_id = :cid"), {"cid": case_id})
+        db_session.execute(
+            text("DELETE FROM processing_jobs WHERE evidence_id = :eid"), {"eid": evidence_id}
+        )
+        db_session.execute(
+            text("DELETE FROM evidence_extractions WHERE evidence_id = :eid"), {"eid": evidence_id}
+        )
+        db_session.execute(
+            text("DELETE FROM evidence_files WHERE case_id = :cid"), {"cid": case_id}
+        )
+        db_session.execute(
+            text("DELETE FROM case_memberships WHERE case_id = :cid"), {"cid": case_id}
+        )
         db_session.execute(text("DELETE FROM cases WHERE id = :cid"), {"cid": case_id})
         db_session.commit()

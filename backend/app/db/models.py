@@ -13,18 +13,20 @@ Design decisions:
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -34,7 +36,7 @@ from app.core.database import Base
 
 # ── Helpers ──────────────────────────────────────────────────────
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _uuid() -> uuid.UUID:
@@ -42,27 +44,27 @@ def _uuid() -> uuid.UUID:
 
 
 # ── Enums ────────────────────────────────────────────────────────
-class CaseStatus(str, enum.Enum):
+class CaseStatus(enum.StrEnum):
     open = "open"
     closed = "closed"
     archived = "archived"
 
 
-class IngestionStatus(str, enum.Enum):
+class IngestionStatus(enum.StrEnum):
     pending = "pending"
     processing = "processing"
     completed = "completed"
     failed = "failed"
 
 
-class ReviewStatus(str, enum.Enum):
+class ReviewStatus(enum.StrEnum):
     pending = "pending"
     accepted = "accepted"
     rejected = "rejected"
     corrected = "corrected"
 
 
-class TemporalPrecision(str, enum.Enum):
+class TemporalPrecision(enum.StrEnum):
     exact = "exact"
     approximate = "approximate"
     partial = "partial"
@@ -70,16 +72,25 @@ class TemporalPrecision(str, enum.Enum):
     unknown = "unknown"
 
 
-class JobStatus(str, enum.Enum):
+class JobStatus(enum.StrEnum):
     queued = "queued"
     running = "running"
     completed = "completed"
     failed = "failed"
 
 
+class ApprovalStatus(enum.StrEnum):
+    not_ready = "not_ready"
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    changes_requested = "changes_requested"
+
+
 # ══════════════════════════════════════════════════════════════════
 # Users & Authentication
 # ══════════════════════════════════════════════════════════════════
+
 
 class User(Base):
     """Application user. Passwords are stored as Argon2id hashes."""
@@ -91,6 +102,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Small base64 data-URL avatar (client resizes to ~128px before upload)
+    avatar: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -162,6 +175,7 @@ class Session(Base):
 # Cases
 # ══════════════════════════════════════════════════════════════════
 
+
 class Case(Base):
     """An investigation case grouping related evidence and events."""
 
@@ -206,8 +220,12 @@ class CaseMembership(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     membership_role: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="viewer",
-        comment="Role within this specific case (investigator, reviewer, viewer)"
+        String(50),
+        nullable=False,
+        default="viewer",
+        comment=(
+            "Role within this case (lead_investigator, investigator, reviewer, approver, viewer)"
+        ),
     )
     granted_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
@@ -219,14 +237,13 @@ class CaseMembership(Base):
     user: Mapped["User"] = relationship(back_populates="case_memberships", foreign_keys=[user_id])
     granter: Mapped["User"] = relationship(foreign_keys=[granted_by])
 
-    __table_args__ = (
-        UniqueConstraint("case_id", "user_id", name="uq_case_user"),
-    )
+    __table_args__ = (UniqueConstraint("case_id", "user_id", name="uq_case_user"),)
 
 
 # ══════════════════════════════════════════════════════════════════
 # Evidence
 # ══════════════════════════════════════════════════════════════════
+
 
 class EvidenceFile(Base):
     """
@@ -269,8 +286,10 @@ class EvidenceExtraction(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     evidence_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("evidence_files.id", ondelete="CASCADE"),
-        nullable=False, index=True,
+        UUID(as_uuid=True),
+        ForeignKey("evidence_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     extraction_version: Mapped[str] = mapped_column(String(50), nullable=False, default="1.0")
     processor_version: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -278,6 +297,7 @@ class EvidenceExtraction(Base):
     artifact_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
     extraction_status: Mapped[str] = mapped_column(String(50), nullable=False, default="completed")
     warnings: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    nlp_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     evidence: Mapped["EvidenceFile"] = relationship(back_populates="extractions")
@@ -286,6 +306,7 @@ class EvidenceExtraction(Base):
 # ══════════════════════════════════════════════════════════════════
 # Entities
 # ══════════════════════════════════════════════════════════════════
+
 
 class Entity(Base):
     """A named entity extracted from case evidence (person, org, location, etc.)."""
@@ -308,6 +329,7 @@ class Entity(Base):
 # ══════════════════════════════════════════════════════════════════
 # Events & Timeline
 # ══════════════════════════════════════════════════════════════════
+
 
 class Event(Base):
     """
@@ -333,6 +355,24 @@ class Event(Base):
         String(100), nullable=False, default="rule_based"
     )
     extraction_version: Mapped[str] = mapped_column(String(50), nullable=False, default="1.0")
+    confidence: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
+    is_inferred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    approval_status: Mapped[ApprovalStatus] = mapped_column(
+        Enum(ApprovalStatus, name="approval_status"),
+        default=ApprovalStatus.not_ready,
+        nullable=False,
+        index=True,
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -368,9 +408,7 @@ class EventTime(Base):
     normalized_start: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    normalized_end: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    normalized_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     timezone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     precision: Mapped[TemporalPrecision] = mapped_column(
         Enum(TemporalPrecision, name="temporal_precision"),
@@ -383,9 +421,7 @@ class EventTime(Base):
 
     event: Mapped["Event"] = relationship(back_populates="times")
 
-    __table_args__ = (
-        Index("ix_event_times_normalized", "normalized_start", "normalized_end"),
-    )
+    __table_args__ = (Index("ix_event_times_normalized", "normalized_start", "normalized_end"),)
 
 
 class EventSource(Base):
@@ -435,6 +471,7 @@ class EventEntity(Base):
 # ══════════════════════════════════════════════════════════════════
 # Audit & Reporting
 # ══════════════════════════════════════════════════════════════════
+
 
 class AuditLog(Base):
     """
@@ -495,8 +532,13 @@ class ProcessingJob(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     evidence_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("evidence_files.id", ondelete="CASCADE"),
-        nullable=False, index=True,
+        UUID(as_uuid=True),
+        ForeignKey("evidence_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     job_type: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[JobStatus] = mapped_column(
@@ -505,6 +547,79 @@ class ProcessingJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    worker_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     evidence: Mapped["EvidenceFile"] = relationship(back_populates="processing_jobs")
+
+    __table_args__ = (
+        Index(
+            "uq_processing_jobs_active_evidence",
+            "evidence_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+    )
+
+
+class EventStar(Base):
+    """A per-user star (bookmark) marking an event as a key finding."""
+
+    __tablename__ = "event_stars"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class EventComment(Base):
+    """Investigator annotation attached to a specific timeline event."""
+
+    __tablename__ = "event_comments"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("events.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    author: Mapped["User | None"] = relationship(foreign_keys=[author_id])
+
+
+class Notification(Base):
+    """In-app notification delivered to a single user (audit-safe, per-user)."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    type: Mapped[str] = mapped_column(
+        String(50), default="info", nullable=False
+    )  # info | success | warning | error
+    case_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("cases.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    user: Mapped["User"] = relationship()

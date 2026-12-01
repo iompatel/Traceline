@@ -5,53 +5,32 @@ Handles login, logout, registration, current-user info, and password change.
 Rate limiting is applied to the login endpoint.
 """
 
-import time
-from collections import defaultdict
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import (
+    enforce_auth_limits,
+    report_auth_failure,
+    report_auth_success,
+    user_rate_limit,
+)
+from app.core.security import generate_csrf_token
+from app.modules.audit.service import AuditService
 from app.modules.auth.dependencies import CurrentUser, get_auth_service
 from app.modules.auth.service import AuthService
 from app.schemas.auth import (
+    AvatarUpdateRequest,
     ChangePasswordRequest,
     LoginRequest,
+    LoginResponse,
     RegisterRequest,
     SessionInfo,
     UserResponse,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-
-# ── Simple in-memory rate limiter for login ──────────────────────
-# In production, use Redis or a middleware-based solution.
-_login_attempts: dict[str, list[float]] = defaultdict(list)
-
-
-def _check_rate_limit(identifier: str) -> None:
-    """Raise 429 if too many login attempts from this identifier."""
-    # Skip rate limiting in testing environment
-    if settings.ENVIRONMENT == "testing":
-        return
-
-    now = time.time()
-    window = settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS
-    max_attempts = settings.LOGIN_RATE_LIMIT_ATTEMPTS
-
-    # Clean old entries
-    _login_attempts[identifier] = [
-        t for t in _login_attempts[identifier] if t > now - window
-    ]
-
-    if len(_login_attempts[identifier]) >= max_attempts:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Please try again later.",
-        )
-
-    _login_attempts[identifier].append(now)
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -87,12 +66,14 @@ def _user_to_response(user) -> UserResponse:
         is_active=user.is_active,
         roles=user.role_names,
         created_at=user.created_at,
+        avatar=user.avatar,
     )
 
 
 # ── Routes ───────────────────────────────────────────────────────
 
-@router.post("/login", response_model=UserResponse)
+
+@router.post("/login", response_model=LoginResponse)
 def login(
     body: LoginRequest,
     request: Request,
@@ -104,31 +85,52 @@ def login(
     On success, sets a secure HttpOnly session cookie.
     """
     client_ip = request.client.host if request.client else "unknown"
-    _check_rate_limit(client_ip)
+
+    # Tiered auth limits: per-IP window + per-account window with
+    # exponential backoff (never a permanent lockout).
+    enforce_auth_limits(request, account_key=body.email)
 
     user = auth.authenticate(body.email, body.password)
     if user is None:
+        retry_after = report_auth_failure(body.email, request)
+        headers = {"Retry-After": str(max(1, int(retry_after)))} if retry_after > 0 else None
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
+            headers=headers,
         )
+    report_auth_success(body.email, request)
 
+    AuditService(auth.db).log(
+        actor_id=user.id,
+        action="login",
+        resource_type="session",
+        resource_id=user.id,
+        ip_address=client_ip,
+        after={"user_agent": request.headers.get("user-agent", "")[:500]},
+    )
     token, _session = auth.create_session(
         user,
         ip_address=client_ip,
         user_agent=request.headers.get("user-agent"),
     )
     _set_session_cookie(response, token)
-    return _user_to_response(user)
+    user_response = _user_to_response(user)
+    return LoginResponse(
+        **user_response.model_dump(),
+        csrf_token=generate_csrf_token(token),
+    )
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(
     body: RegisterRequest,
+    request: Request,
     auth: AuthService = Depends(get_auth_service),
 ):
     """
-    Register a new user account.
+    Register a reviewer or viewer account. Investigator, approver, and admin
+    privileges are invite-only.
     Only available when ALLOW_REGISTRATION is enabled.
     """
     if not settings.ALLOW_REGISTRATION:
@@ -136,10 +138,20 @@ def register(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Registration is currently disabled.",
         )
+    enforce_auth_limits(request, account_key=body.email)
     try:
-        user = auth.register_user(body.full_name, body.email, body.password)
+        user = auth.register_user(body.full_name, body.email, body.password, role_names=[body.role])
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    AuditService(auth.db).log(
+        actor_id=user.id,
+        action="register",
+        resource_type="user",
+        resource_id=user.id,
+        ip_address=request.client.host if request.client else None,
+        after={"email": user.email, "roles": user.role_names},
+    )
+    auth.db.commit()
     return _user_to_response(user)
 
 
@@ -152,6 +164,15 @@ def logout(
     """Destroy the current session and clear the cookie."""
     token = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if token:
+        user = auth.get_user_by_session_token(token)
+        if user:
+            AuditService(auth.db).log(
+                actor_id=user.id,
+                action="logout",
+                resource_type="session",
+                resource_id=user.id,
+                ip_address=request.client.host if request.client else None,
+            )
         auth.destroy_session(token)
     _clear_session_cookie(response)
 
@@ -164,10 +185,16 @@ def get_current_session(
 ):
     """Return the current authenticated user and session info."""
     from sqlalchemy import select
-    from app.db.models import Session as SessionModel
+
     from app.core.security import hash_token
+    from app.db.models import Session as SessionModel
 
     token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    if token is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
     session = db.execute(
         select(SessionModel).where(SessionModel.token_hash == hash_token(token))
     ).scalar_one_or_none()
@@ -175,21 +202,76 @@ def get_current_session(
     return SessionInfo(
         user=_user_to_response(current_user),
         expires_at=session.expires_at if session else current_user.created_at,
+        csrf_token=generate_csrf_token(token),
     )
+
+
+@router.put("/avatar", response_model=UserResponse)
+def update_avatar(
+    body: AvatarUpdateRequest,
+    current_user: CurrentUser,
+    db: Session = Depends(get_db),
+    _limit=Depends(user_rate_limit),
+):
+    """Set or replace the profile picture (small base64 data URL)."""
+    had_avatar = current_user.avatar is not None
+    current_user.avatar = body.avatar
+    AuditService(db).log(
+        actor_id=current_user.id,
+        action="update_avatar",
+        resource_type="user",
+        resource_id=current_user.id,
+        before={"had_avatar": had_avatar},
+        after={"had_avatar": True},
+    )
+    db.commit()
+    db.refresh(current_user)
+    return _user_to_response(current_user)
+
+
+@router.delete("/avatar", response_model=UserResponse)
+def remove_avatar(
+    current_user: CurrentUser,
+    db: Session = Depends(get_db),
+    _limit=Depends(user_rate_limit),
+):
+    current_user.avatar = None
+    AuditService(db).log(
+        actor_id=current_user.id,
+        action="remove_avatar",
+        resource_type="user",
+        resource_id=current_user.id,
+        before={"had_avatar": True},
+        after={"had_avatar": False},
+    )
+    db.commit()
+    db.refresh(current_user)
+    return _user_to_response(current_user)
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
     body: ChangePasswordRequest,
+    request: Request,
     current_user: CurrentUser,
     response: Response,
     auth: AuthService = Depends(get_auth_service),
 ):
     """Change the current user's password. Invalidates all sessions."""
+    enforce_auth_limits(request, account_key=current_user.email)
     success = auth.change_password(current_user, body.current_password, body.new_password)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect.",
         )
+    AuditService(auth.db).log(
+        actor_id=current_user.id,
+        action="change_password",
+        resource_type="user",
+        resource_id=current_user.id,
+        ip_address=request.client.host if request.client else None,
+        after={"sessions_destroyed": True},
+    )
+    auth.db.commit()
     _clear_session_cookie(response)

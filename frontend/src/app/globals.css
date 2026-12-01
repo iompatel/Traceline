@@ -2,42 +2,246 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─────────────────────────────────────────────────────────────
+   TraceLine — "Casefile" design language
+   Warm paper surfaces, ink typography, a single deep-ink accent.
+   Depth comes from spacing and hairlines, not glow or gradients.
+   ───────────────────────────────────────────────────────────── */
+
 :root {
-  --background: #fbfbfd;
-  --foreground: #1d1d1f;
-  --card-bg: #ffffff;
-  --border-color: #e5e5ea;
-  --accent: #0071e3;
+  --background: #f6f5f1;
+  --foreground: #1c1b1a;
+
+  --surface: #ffffff;
+  --surface-quiet: #efede6;
+  --ink-panel: #191817;
+
+  --border-color: #e3e0d8;
+  --hairline: #e9e6de;
+
+  --accent: #0f4c81;
+  --accent-hover: #0c3d68;
+  --accent-soft: rgba(15, 76, 129, 0.07);
+  --accent-border: rgba(15, 76, 129, 0.28);
+
+  --text-secondary: #6d6961;
+  --text-tertiary: #97928a;
+
+  --shadow-card: 0 1px 2px rgba(28, 27, 26, 0.04);
+  --shadow-float: 0 4px 24px -6px rgba(28, 27, 26, 0.14), 0 1px 3px rgba(28, 27, 26, 0.06);
+  --radius: 12px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .dark {
-  --background: #000000;
-  --foreground: #f5f5f7;
-  --card-bg: #161617;
-  --border-color: #2c2c2e;
-  --accent: #2997ff;
+  --background: #111110;
+  --foreground: #ecebe7;
+
+  --surface: #1b1a19;
+  --surface-quiet: #232220;
+  --ink-panel: #161514;
+
+  --border-color: #2c2b28;
+  --hairline: #262523;
+
+  --accent: #8db4d9;
+  --accent-hover: #a3c4e4;
+  --accent-soft: rgba(141, 180, 217, 0.10);
+  --accent-border: rgba(141, 180, 217, 0.35);
+
+  --text-secondary: #a5a198;
+  --text-tertiary: #767268;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 8px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  letter-spacing: -0.006em;
 }
 
-/* Custom subtle scrollbar */
+::selection {
+  background: rgba(15, 76, 129, 0.16);
+}
+
+/* ── Scrollbar ───────────────────────────────────────────────── */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: 9999px;
+  background: rgba(28, 27, 26, 0.18);
+  border-radius: 6px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(236, 235, 231, 0.18);
+  border-radius: 6px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ── Surfaces (shared by every modal and card) ───────────────── */
+.glass-strong {
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  box-shadow: var(--shadow-float);
+}
+
+.card-premium {
+  background: var(--surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
+}
+
+.card-premium-hover:hover {
+  border-color: rgba(28, 27, 26, 0.28);
+  box-shadow: var(--shadow-float);
+}
+
+/* ── Focus ───────────────────────────────────────────────────── */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.focus-ring:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ── Buttons ─────────────────────────────────────────────────── */
+.btn-press {
+  transition: transform 0.15s var(--ease), background-color 0.15s ease,
+    border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+.btn-press:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.icon-button {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+}
+
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── Entrance ────────────────────────────────────────────────── */
+@keyframes fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-rise {
+  animation: fade-rise 0.4s var(--ease) both;
+}
+.fade-rise-1 { animation-delay: 0.04s; }
+.fade-rise-2 { animation-delay: 0.1s; }
+.fade-rise-3 { animation-delay: 0.16s; }
+
+/* ── Live processing indicator (functional) ──────────────────── */
+@keyframes live-ping {
+  0% { box-shadow: 0 0 0 0 var(--accent-soft); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.live-dot {
+  animation: live-ping 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  background: var(--accent);
+}
+
+/* ── Upload progress shimmer (functional) ────────────────────── */
+@keyframes shimmer-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(320%); }
+}
+
+.shimmer-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: shimmer-slide 1.5s ease-in-out infinite;
+}
+
+/* ── Editorial helpers ───────────────────────────────────────── */
+.small-caps {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.hairline-t { border-top: 1px solid var(--hairline); }
+.hairline-b { border-bottom: 1px solid var(--hairline); }
+
+/* Underline tab (editorial navigation, replaces pill tabs) */
+.tab-link {
+  position: relative;
+  padding: 10px 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color 0.2s ease;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tab-link:hover {
+  color: var(--foreground);
+}
+.tab-link-active {
+  color: var(--foreground);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

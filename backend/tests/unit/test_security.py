@@ -3,11 +3,14 @@ Unit tests for core security utilities.
 """
 
 from app.core.security import (
+    generate_csrf_token,
     generate_session_token,
     hash_password,
     hash_token,
+    verify_csrf_token,
     verify_password,
 )
+from app.modules.reports.service import ReportService
 
 
 class TestPasswordHashing:
@@ -56,3 +59,16 @@ class TestSessionTokens:
 
     def test_hash_token_different_inputs(self):
         assert hash_token("token_a") != hash_token("token_b")
+
+    def test_csrf_token_is_bound_to_session(self):
+        token = generate_session_token()
+        csrf = generate_csrf_token(token)
+        assert verify_csrf_token(token, csrf)
+        assert not verify_csrf_token(generate_session_token(), csrf)
+
+
+class TestExportSafety:
+    def test_csv_formula_prefixes_are_neutralized(self):
+        assert ReportService._csv_safe("=HYPERLINK('bad')").startswith("'")
+        assert ReportService._csv_safe("+1+1").startswith("'")
+        assert ReportService._csv_safe("ordinary text") == "ordinary text"

@@ -10,10 +10,13 @@ is compromised.
 """
 
 import hashlib
+import hmac
 import secrets
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError
+
+from app.core.config import settings
 
 # ── Password hashing ────────────────────────────────────────────
 # Default Argon2id parameters are suitable for most applications.
@@ -32,7 +35,7 @@ def verify_password(plain: str, hashed: str) -> bool:
     """
     try:
         return _ph.verify(hashed, plain)
-    except VerifyMismatchError:
+    except (VerificationError, InvalidHashError):
         return False
 
 
@@ -53,3 +56,19 @@ def hash_token(token: str) -> str:
     We never store the raw token — only its hash.
     """
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def generate_csrf_token(session_token: str) -> str:
+    """Return an unforgeable token bound to one raw session token."""
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        f"traceline-csrf:{session_token}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def verify_csrf_token(session_token: str, candidate: str) -> bool:
+    """Constant-time validation for a session-bound CSRF token."""
+    if not candidate:
+        return False
+    return secrets.compare_digest(generate_csrf_token(session_token), candidate)

@@ -8,7 +8,7 @@ and enforce role and case-membership checks on protected endpoints.
 import uuid
 from typing import Annotated
 
-from fastapi import Cookie, Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -49,12 +49,21 @@ def get_current_user(
 # Type alias for cleaner route signatures
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+CASE_ROLE_TO_SYSTEM_ROLE = {
+    "lead_investigator": "investigator",
+    "investigator": "investigator",
+    "reviewer": "reviewer",
+    "approver": "approver",
+    "viewer": "viewer",
+}
+
 
 def require_role(*role_names: str):
     """
     Dependency factory: ensures the current user has at least one of the
     specified roles. Use as Depends(require_role("admin", "investigator")).
     """
+
     def _check(current_user: CurrentUser) -> User:
         if not any(current_user.has_role(r) for r in role_names):
             raise HTTPException(
@@ -62,6 +71,7 @@ def require_role(*role_names: str):
                 detail=f"Requires one of roles: {', '.join(role_names)}",
             )
         return current_user
+
     return _check
 
 
@@ -69,7 +79,7 @@ def require_case_access(
     case_id: uuid.UUID,
     current_user: CurrentUser,
     db: Session = Depends(get_db),
-    required_membership_role: str | None = None,
+    allowed_membership_roles: tuple[str, ...] | None = None,
 ) -> User:
     """
     Verify the current user has access to the specified case.
@@ -80,6 +90,7 @@ def require_case_access(
         return current_user
 
     from sqlalchemy import select
+
     query = select(CaseMembership).where(
         CaseMembership.case_id == case_id,
         CaseMembership.user_id == current_user.id,
@@ -92,25 +103,22 @@ def require_case_access(
             detail="You do not have access to this case.",
         )
 
-    if required_membership_role and membership.membership_role != required_membership_role:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Requires case membership role: {required_membership_role}",
-        )
+    if allowed_membership_roles:
+        if membership.membership_role not in allowed_membership_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Your role in this case does not permit this action. "
+                    f"Allowed case roles: {', '.join(allowed_membership_roles)}"
+                ),
+            )
+        # A case assignment may narrow a system role, but must never grant a
+        # privilege the account does not hold globally.
+        required_system_role = CASE_ROLE_TO_SYSTEM_ROLE.get(membership.membership_role)
+        if required_system_role and not current_user.has_role(required_system_role):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your system role and case role do not authorize this action.",
+            )
 
     return current_user
-
-
-def get_case_membership(
-    case_id: uuid.UUID,
-    current_user: CurrentUser,
-    db: Session = Depends(get_db),
-) -> CaseMembership | None:
-    """Get the current user's membership for a specific case, or None."""
-    from sqlalchemy import select
-    return db.execute(
-        select(CaseMembership).where(
-            CaseMembership.case_id == case_id,
-            CaseMembership.user_id == current_user.id,
-        )
-    ).scalar_one_or_none()

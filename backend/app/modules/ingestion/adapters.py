@@ -7,20 +7,17 @@ Provides format-specific adapters to extract structured text segments from:
 - Structured tabular data (.csv)
 - PDF documents (.pdf) with page-level offset mapping
 - Word documents (.docx)
-- Image files (.png, .jpg, .tiff) with optional OCR fallback
 
 Each extraction returns structured segments with page/message context,
 character offsets, and warnings, preserving source traceability.
+(Image OCR is not implemented; image uploads are rejected at intake.)
 """
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import csv
 import email
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from email import policy
-import io
-import os
 from pathlib import Path
 from typing import Any
 
@@ -28,11 +25,12 @@ from typing import Any
 @dataclass
 class ExtractionSegment:
     """A contiguous unit of extracted text (e.g. a page, an email header, or paragraph)."""
+
     segment_id: str
     page_number: int | None
     message_identifier: str | None
     start_offset: int  # character offset in the concatenated full_text
-    end_offset: int    # end character offset in full_text
+    end_offset: int  # end character offset in full_text
     text: str
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -40,6 +38,7 @@ class ExtractionSegment:
 @dataclass
 class ExtractionResult:
     """Overall document extraction payload with metadata and segments."""
+
     full_text: str
     segments: list[ExtractionSegment]
     extraction_method: str
@@ -71,7 +70,7 @@ class PlainTextAdapter(BaseDocumentAdapter):
     def extract(self, file_path: Path, original_filename: str) -> ExtractionResult:
         warnings = []
         try:
-            with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            with open(file_path, encoding="utf-8", errors="replace") as f:
                 content = f.read()
         except Exception as e:
             content = file_path.read_text(encoding="latin-1", errors="replace")
@@ -86,7 +85,7 @@ class PlainTextAdapter(BaseDocumentAdapter):
             para_text = para.strip()
             if not para_text:
                 continue
-            
+
             # locate exact position of this paragraph in content
             start = content.find(para, current_offset)
             if start == -1:
@@ -132,7 +131,9 @@ class EmailAdapter(BaseDocumentAdapter):
 
     def can_handle(self, media_type: str, filename: str) -> bool:
         ext = Path(filename).suffix.lower()
-        return media_type in {"message/rfc822", "application/octet-stream"} and ext in {".eml", ".msg"}
+        # Browsers upload .eml with varying content types (message/rfc822,
+        # application/octet-stream, or even text/plain) — trust the extension.
+        return ext in {".eml", ".msg"} or media_type == "message/rfc822"
 
     def extract(self, file_path: Path, original_filename: str) -> ExtractionResult:
         warnings = []
@@ -221,7 +222,7 @@ class CSVAdapter(BaseDocumentAdapter):
         lines = []
 
         try:
-            with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            with open(file_path, encoding="utf-8", errors="replace") as f:
                 reader = csv.reader(f)
                 header = None
                 row_idx = 0
@@ -277,7 +278,8 @@ class DocxAdapter(BaseDocumentAdapter):
         warnings = []
         try:
             import docx  # type: ignore
-            doc = docx.Document(file_path)
+
+            doc = docx.Document(str(file_path))
             paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
             full_text = "\n\n".join(paragraphs)
         except ImportError:
@@ -344,6 +346,7 @@ class PDFAdapter(BaseDocumentAdapter):
         # Try PyMuPDF (fitz) first
         try:
             import fitz  # PyMuPDF type: ignore
+
             doc = fitz.open(file_path)
             total_pages = len(doc)
 
@@ -351,7 +354,9 @@ class PDFAdapter(BaseDocumentAdapter):
                 page = doc.load_page(page_num - 1)
                 page_text = page.get_text("text").strip()
                 if not page_text:
-                    warnings.append(f"Page {page_num} produced no extractable text (may be scanned image).")
+                    warnings.append(
+                        f"Page {page_num} produced no extractable text (may be scanned image)."
+                    )
                     continue
 
                 formatted_page = f"--- [Page {page_num}] ---\n{page_text}\n\n"
@@ -384,6 +389,7 @@ class PDFAdapter(BaseDocumentAdapter):
             # Fallback to pure-python pypdf if fitz not installed
             try:
                 import pypdf  # type: ignore
+
                 reader = pypdf.PdfReader(str(file_path))
                 for i, page in enumerate(reader.pages, start=1):
                     txt = page.extract_text() or ""
@@ -427,7 +433,7 @@ class PDFAdapter(BaseDocumentAdapter):
 class DocumentIngestionService:
     """Orchestrates adapter selection and structured document ingestion."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.adapters: list[BaseDocumentAdapter] = [
             EmailAdapter(),
             CSVAdapter(),
@@ -443,7 +449,9 @@ class DocumentIngestionService:
                 return adapter.extract(file_path, original_filename)
 
         # Default fallback
-        warnings = [f"No specialized adapter for media_type '{media_type}'. Attempting plain text extraction."]
+        warnings = [
+            f"No specialized adapter for media_type '{media_type}'. Attempting plain text extraction."
+        ]
         pt_adapter = PlainTextAdapter()
         res = pt_adapter.extract(file_path, original_filename)
         res.warnings.extend(warnings)

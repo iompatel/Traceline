@@ -2,28 +2,36 @@
 TraceLine — NLP Interactive Pipeline & Demo API Routes.
 
 Provides endpoints for:
-1. Live testing and visual breakdown of arbitrary evidence text through
-   the 6-stage NLP extraction pipeline (sentences, entities, temporal, events).
-2. Seed / reset demonstration case 'Operation Aegis'.
+Live testing and visual breakdown of arbitrary evidence text through
+the NLP extraction pipeline (sentences, entities, temporal, events).
 """
 
+import logging
 import time
-from typing import Any
-from fastapi import APIRouter, HTTPException, status
+
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app.modules.nlp.preprocessing import TextPreprocessor
+from app.core.config import settings
+from app.core.rate_limit import public_rate_limit
+from app.modules.auth.dependencies import CurrentUser
+from app.modules.nlp.document_analysis import DocumentAnalyzer
 from app.modules.nlp.entities import NamedEntityRecognizer
-from app.modules.nlp.temporal import TemporalExtractor
 from app.modules.nlp.events import EventExtractor
-from app.db.seed_demo_case import seed_demo_case
+from app.modules.nlp.preprocessing import TextPreprocessor
+from app.modules.nlp.temporal import TemporalExtractor
 
-router = APIRouter(prefix="/nlp", tags=["nlp-pipeline"])
-demo_case_router = APIRouter(prefix="/cases", tags=["cases"])
+logger = logging.getLogger("traceline.nlp_routes")
+
+router = APIRouter(
+    prefix="/nlp", tags=["nlp-pipeline"], dependencies=[Depends(public_rate_limit("nlp_analyze"))]
+)
 
 
 class NLPAnalyzeRequest(BaseModel):
-    text: str = Field(..., min_length=5, max_length=10000, description="Raw evidence text to analyze")
+    text: str = Field(
+        ..., min_length=5, max_length=10000, description="Raw evidence text to analyze"
+    )
 
 
 class ExtractedEntityItem(BaseModel):
@@ -69,12 +77,13 @@ class NLPAnalyzeResponse(BaseModel):
     entities: list[ExtractedEntityItem]
     temporal_expressions: list[TemporalExpressionItem]
     candidate_events: list[CandidateEventItem]
+    document_analysis: dict
 
 
 @router.post("/analyze", response_model=NLPAnalyzeResponse)
-def analyze_text(payload: NLPAnalyzeRequest):
+def analyze_text(payload: NLPAnalyzeRequest, current_user: CurrentUser):
     """
-    Live NLP Pipeline Analyzer for examiners and demonstrators.
+    Live NLP Pipeline Analyzer for examiners and demonstrators (authenticated).
     Processes arbitrary text snippet through all stages:
     1. Sentence boundary segmentation with zero offset drift.
     2. Named Entity Recognition (spaCy linguistic models + forensic identifier regexes).
@@ -89,7 +98,7 @@ def analyze_text(payload: NLPAnalyzeRequest):
     sentences = preprocessor.segment_sentences(raw_text)
 
     # Stage 2: Entity recognition
-    ner = NamedEntityRecognizer()
+    ner = NamedEntityRecognizer(settings.SPACY_MODEL)
     entities = ner.extract_entities(raw_text)
 
     # Stage 3: Temporal extraction
@@ -99,6 +108,10 @@ def analyze_text(payload: NLPAnalyzeRequest):
     # Stage 4: Event extraction
     event_extractor = EventExtractor()
     candidate_events = event_extractor.extract_events(raw_text)
+
+    # Stage 5: document-level language, key topics, extractive summary, and
+    # deterministic review signals.
+    document_analysis = DocumentAnalyzer().analyze(raw_text)
 
     elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -149,17 +162,5 @@ def analyze_text(payload: NLPAnalyzeRequest):
             )
             for ev in candidate_events
         ],
+        document_analysis=document_analysis,
     )
-
-
-@demo_case_router.post("/seed-demo")
-def seed_demo_endpoint():
-    """Seed or verify preloaded demonstration case 'Operation Aegis'."""
-    try:
-        seed_demo_case()
-        return {"status": "ok", "message": "Demonstration case 'Operation Aegis' ready."}
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to seed demo case: {str(e)}",
-        )

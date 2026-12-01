@@ -6,7 +6,6 @@ are logged here. The audit log is append-only at the application level.
 """
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session

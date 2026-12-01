@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { History, User, Clock, ArrowRight, Eye, ChevronDown } from "lucide-react";
+import { History, Clock, ChevronDown } from "lucide-react";
 import { AuditLog } from "@/types";
 
 interface AuditLogViewerProps {
@@ -22,7 +22,7 @@ export default function AuditLogViewer({ logs, loading = false }: AuditLogViewer
 
   if (logs.length === 0) {
     return (
-      <div className="py-16 text-center rounded-3xl bg-white dark:bg-gray-900 border border-dashed border-gray-300 dark:border-gray-800">
+      <div className="py-16 text-center rounded-3xl bg-[#ffffff] dark:bg-[#1b1a19] border border-dashed border-gray-300 dark:border-gray-800">
         <History className="w-10 h-10 mx-auto text-gray-300 dark:text-gray-600 mb-2" />
         <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200">No Audit Events Recorded</h4>
         <p className="text-xs text-gray-400 mt-1">
@@ -33,14 +33,14 @@ export default function AuditLogViewer({ logs, loading = false }: AuditLogViewer
   }
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 overflow-hidden shadow-subtle">
+    <div className="rounded-2xl bg-[#ffffff] dark:bg-[#1b1a19] border border-[#e3e0d8] dark:border-[#2c2b28] overflow-hidden shadow-subtle">
       <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <History className="w-4 h-4 text-blue-500" />
+          <h3 className="text-sm font-semibold text-[#1c1b1a] dark:text-[#ecebe7] flex items-center gap-2">
+            <History className="w-4 h-4 text-[#0f4c81]" />
             Append-Only Audit Trail
           </h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
+          <p className="text-xs text-[#6d6961] dark:text-[#a5a198]">
             Accountability and historical modification log
           </p>
         </div>
@@ -61,6 +61,9 @@ export default function AuditLogViewer({ logs, loading = false }: AuditLogViewer
                   </span>
                   <span className="text-gray-600 dark:text-gray-300 font-medium">
                     {log.resource_type}
+                  </span>
+                  <span className="text-[11px] text-gray-400">
+                    by {log.actor_name || "System"}
                   </span>
                 </div>
 
@@ -84,13 +87,13 @@ export default function AuditLogViewer({ logs, loading = false }: AuditLogViewer
 
               {/* Expanded JSON Diffs */}
               {isExpanded && (
-                <div className="mt-3 p-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                <div className="mt-3 p-3 rounded-xl bg-[#f6f5f1] dark:bg-[#232220] border border-[#d8d4ca] dark:border-[#3a3936] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
                   {log.before_json && (
                     <div>
                       <span className="text-[10px] font-sans uppercase font-bold text-gray-400 block mb-1">
                         State Before:
                       </span>
-                      <pre className="p-2 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] overflow-x-auto text-gray-700 dark:text-gray-300">
+                      <pre className="p-2 rounded bg-[#ffffff] dark:bg-[#1b1a19] border border-[#e3e0d8] dark:border-[#2c2b28] text-[11px] overflow-x-auto text-gray-700 dark:text-gray-300">
                         {JSON.stringify(log.before_json, null, 2)}
                       </pre>
                     </div>
@@ -100,7 +103,7 @@ export default function AuditLogViewer({ logs, loading = false }: AuditLogViewer
                       <span className="text-[10px] font-sans uppercase font-bold text-gray-400 block mb-1">
                         State After:
                       </span>
-                      <pre className="p-2 rounded bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[11px] overflow-x-auto text-gray-700 dark:text-gray-300">
+                      <pre className="p-2 rounded bg-[#ffffff] dark:bg-[#1b1a19] border border-[#e3e0d8] dark:border-[#2c2b28] text-[11px] overflow-x-auto text-gray-700 dark:text-gray-300">
                         {JSON.stringify(log.after_json, null, 2)}
                       </pre>
                     </div>
